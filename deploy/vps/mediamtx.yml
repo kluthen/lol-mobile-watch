@@ -1,0 +1,41 @@
+# MediaMTX for lol-mobile-watch on the VPS (container lmw-mediamtx). WebRTC only.
+# Signalling (WHIP/WHEP over HTTPS) comes through the shared Caddy: https://lol.upsilon-hub.com/mtx/…
+# Media goes straight to the published port 8189 (UDP, TCP fallback) on the public IP.
+logLevel: info
+
+rtsp: no
+rtmp: no
+hls: no
+srt: no
+moq: no
+api: no
+metrics: no
+playback: no
+
+webrtc: yes
+webrtcAddress: :8889            # reached by caddy over caddy_lol-mobile-watch (never 8080/3000)
+webrtcAllowOrigins: ["*"]
+webrtcTrustedProxies: ["10.0.0.0/8"]
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+# Container addresses are useless to clients: advertise only the VPS public address.
+webrtcIPsFromInterfaces: no
+webrtcAdditionalHosts: ["51.210.178.153"]
+
+# Publishing needs credentials: OBS "Bearer Token" = agent:<password>
+# (password from .env: MTX_AUTHINTERNALUSERS_0_PASS). Reading is open for now.
+authMethod: internal
+authInternalUsers:
+  - user: agent
+    pass: change-me-in-env
+    ips: []
+    permissions:
+      - action: publish
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: read
+
+paths:
+  all_others:

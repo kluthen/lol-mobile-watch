@@ -16,10 +16,12 @@ Regarder depuis un mobile une partie de League of Legends en cours : on choisit 
 
 | Dossier | Rôle | État |
 |---|---|---|
-| [`docker-compose.yml`](docker-compose.yml) | MediaMTX (WHIP en entrée, WHEP en lecture) + app web | fonctionne en local |
+| [`docker-compose.yml`](docker-compose.yml) | Environnement local : MediaMTX + API + app web | fonctionne |
+| [`deploy/vps/`](deploy/vps/) | Production sur le VPS : Caddy partagé, API, MediaMTX | en ligne |
 | [`web/`](web/) | App mobile Vue 3 : recherche Riot ID, partie en cours, lecteur WebRTC (client WHEP minimal) | fonctionne ; « Regarder » ouvre le flux configuré, sans attribution d'agent |
 | [`agent/`](agent/) | Agent Windows en Go : client LoL (LCU) + OBS, UI et API locales ([README](agent/README.md)) | testé sous Linux avec un faux client LoL ; à valider sur Windows |
 | [`api/`](api/) | API relais en Go : Riot ID → compte → partie en cours (clé Riot côté serveur, cache) | recherche faite ; agents et sessions à faire |
+| [`tools/webrtccheck/`](tools/webrtccheck/) | Diagnostic sans OBS : publie un faux flux H264 (WHIP), le relit (WHEP) | `MTX_BEARER=agent:<mdp> go run ./tools/webrtccheck` |
 | Infra | Terraform (Scaleway) puis Kubernetes pour API, front et MediaMTX | à faire |
 
 ## Démarrage local
@@ -59,18 +61,19 @@ Ouvrir `http://<ip-pc>:8090` (même Wi-Fi, ou IP Tailscale).
 Options d'URL : `?path=<flux>` (défaut `live`), `?server=http://hote:8889`.
 La vidéo démarre muette (règle d'autoplay mobile) : bouton 🔇 pour le son.
 
-## Déploiement (VPS, accès Tailscale)
+## Déploiement (VPS)
 
-L'app web et l'API tournent sur le VPS derrière son Caddy partagé :
-**http://vps-5718ad52.tail7b2df4.ts.net** (nom MagicDNS, accessible depuis le tailnet).
-MediaMTX reste sur `armenelos` (`http://100.78.85.1:8889`, injecté via `config.json`).
+En ligne sur **https://lol.upsilon-hub.com**, derrière le Caddy partagé du VPS : app web, API relais
+et MediaMTX (`/mtx`, flux WebRTC sur le port 8189 UDP/TCP public).
 
 ```bash
 deploy/vps/deploy.sh register   # une seule fois : réseau, branchement Caddy, .env
-deploy/vps/deploy.sh            # build web + API, envoi, redémarrage de lmw-api, reload Caddy
+deploy/vps/deploy.sh            # build web + API, envoi, (re)démarrage, reload Caddy, vérifications
 ```
 
-Runbook (règles du VPS, rollback, accès réellement filtré) : [`deploy/vps/README_LOL_MOBILE_WATCH.md`](deploy/vps/README_LOL_MOBILE_WATCH.md),
+Les agents publient vers `https://lol.upsilon-hub.com/mtx/<pc>/whip` avec le jeton
+`agent:<mot de passe>` (dans `~/lol-mobile-watch/.env` sur le VPS).
+Runbook (règles du VPS, secrets, rollback) : [`deploy/vps/README_LOL_MOBILE_WATCH.md`](deploy/vps/README_LOL_MOBILE_WATCH.md),
 copié sur le VPS dans `~/lol-mobile-watch/`.
 
 ## Agent Windows
@@ -94,10 +97,10 @@ UI et API locales sur `http://127.0.0.1:8765`.
 
 ## Limites connues
 
-- Le VPS ne filtre que l'IPv4 publique : derrière Docker, Caddy voit les clients Tailscale et IPv6
-  publics avec la même adresse. Un vrai « Tailscale uniquement » passera par `tailscale serve` ou une auth.
-- Pas d'authentification sur MediaMTX : tout le réseau peut publier et lire. À restreindre
-  (`authInternalUsers`, ou auth JWT délivrée par l'API) avant toute exposition hors LAN/Tailscale.
+- Site et API publics sans authentification ni limite de requêtes (à durcir) : la clé Riot de
+  développement peut être épuisée par n'importe qui.
+- MediaMTX du VPS : publication protégée par jeton, lecture ouverte. Le MediaMTX local (compose)
+  n'a aucune authentification : réservé au développement.
 - Le spectateur Riot a environ 3 min de retard, non réductible.
 - Un PC agent = une partie à la fois ; le compte LoL du PC ne peut pas jouer pendant ce temps.
 - Clé Riot de développement : expire toutes les 24 h, 100 requêtes / 2 min ; `featured-games` lui est refusé (403).

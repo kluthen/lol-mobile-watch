@@ -9,8 +9,8 @@ set -euo pipefail
 HOST=${VPS_HOST:-vps}
 APP=lol-mobile-watch
 NET=caddy_$APP
-SITE_NAME=vps-5718ad52.tail7b2df4.ts.net
-MEDIAMTX_URL=${MEDIAMTX_URL:-http://100.78.85.1:8889}
+SITE_NAME=lol.upsilon-hub.com
+MEDIAMTX_URL=${MEDIAMTX_URL:-https://$SITE_NAME/mtx}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$ROOT"
 
@@ -61,7 +61,7 @@ deploy() {
   echo "== envoi des fichiers"
   ssh "$HOST" "mkdir -p ~/$APP/site && rm -rf ~/caddy/www/$APP.new && mkdir -p ~/caddy/www/$APP.new"
   tar -C web/dist -cf - . | ssh "$HOST" "tar -xf - -C ~/caddy/www/$APP.new"
-  tar -C deploy/vps -cf - compose.yaml lol-mobile-watch.caddy README_LOL_MOBILE_WATCH.md \
+  tar -C deploy/vps -cf - compose.yaml mediamtx.yml lol-mobile-watch.caddy README_LOL_MOBILE_WATCH.md \
     | ssh "$HOST" "tar -xf - -C ~/$APP && mv ~/$APP/lol-mobile-watch.caddy ~/$APP/site/"
 
   echo "== mise en service"
@@ -70,6 +70,11 @@ set -euo pipefail
 APP=$1 COMMIT=$2 SITE_NAME=$3
 cd ~/"$APP"
 [ -f .env ] || { echo "~/$APP/.env manquant: lancer d'abord 'deploy.sh register'"; exit 1; }
+# Agents' publish password for MediaMTX: generated once, kept in .env only.
+if ! grep -q '^MTX_AUTHINTERNALUSERS_0_PASS=' .env; then
+  (umask 077; echo "MTX_AUTHINTERNALUSERS_0_PASS=$(head -c 24 /dev/urandom | base64 | tr -d '/+=' )" >> .env)
+  echo "mot de passe de publication MediaMTX généré dans ~/$APP/.env"
+fi
 # Static files: atomic swap, previous version kept as $APP.prev
 W=~/caddy/www
 rm -rf "$W/$APP.prev"; [ -d "$W/$APP" ] && mv "$W/$APP" "$W/$APP.prev"; mv "$W/$APP.new" "$W/$APP"
@@ -87,16 +92,19 @@ docker exec caddy caddy reload --config /etc/caddy/Caddyfile 2>&1 | grep -iv 'no
 [ -f DEPLOYED_COMMIT ] && mv DEPLOYED_COMMIT DEPLOYED_COMMIT.prev
 echo "$COMMIT $(date -u +%FT%TZ)" > DEPLOYED_COMMIT
 for i in $(seq 1 20); do docker exec caddy nc -z -w2 lmw-api 8091 2>/dev/null && break; sleep 0.5; done
-docker exec caddy nc -zv -w3 lmw-api 8091 2>&1 | tail -1
+for t in lmw-api:8091 lmw-mediamtx:8889; do docker exec caddy nc -zv -w3 ${t%:*} ${t#*:} 2>&1 | tail -1; done
 for h in filetstudio.com www.filetstudio.com infinite.upsilon-hub.com; do
   printf '%-28s ' "$h"; curl -sI --max-time 10 "https://$h" | head -1 || echo "NO ANSWER"
 done
 REMOTE
 
-  echo "== vérifications depuis le tailnet"
-  printf '%-34s ' "http://$SITE_NAME/"; curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 "http://$SITE_NAME/"
-  printf '%-34s ' "/api/players (400 attendu)"; curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 "http://$SITE_NAME/api/players/xx/a/b"
-  printf '%-34s ' "IPv4 publique (403 attendu)"; curl -s -o /dev/null -w '%{http_code}\n' --max-time 10 -H "Host: $SITE_NAME" http://51.210.178.153/
+  echo "== vérifications (https://$SITE_NAME)"
+  chk() { printf '%-36s ' "$1"; shift; curl -s -o /dev/null -w '%{http_code}\n' --max-time 15 "$@" || echo "échec"; }
+  chk "/ (200)" "https://$SITE_NAME/"
+  chk "/config.json (200)" "https://$SITE_NAME/config.json"
+  chk "/api/players invalide (400)" "https://$SITE_NAME/api/players/xx/a/b"
+  chk "/mtx WHIP sans jeton (401)" -X POST -H 'Content-Type: application/sdp' --data 'v=0' "https://$SITE_NAME/mtx/check/whip"
+  chk "/mtx WHEP flux absent (404)" -X POST -H 'Content-Type: application/sdp' --data 'v=0' "https://$SITE_NAME/mtx/check/whep"
 }
 
 case "${1:-deploy}" in

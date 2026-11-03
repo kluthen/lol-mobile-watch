@@ -1,9 +1,9 @@
 # lol-mobile-watch on this VPS — up / down / update runbook
 
-Mobile web app (static, served by the shared Caddy) + relay API (`lmw-api`, Go) that calls the
-Riot Games API with the key kept server-side. Meant for **tailnet users only** for now: it answers on
-`http://vps-5718ad52.tail7b2df4.ts.net` (MagicDNS name, resolves only on the tailnet). See "Access"
-for what is and is not enforced.
+Public URL: **https://lol.upsilon-hub.com** (DNS A → `51.210.178.153`, Route 53, owner's account).
+Mobile web app (static, served by the shared Caddy), relay API (`lmw-api`, Go) that calls the
+Riot Games API with the key kept server-side, and MediaMTX (`lmw-mediamtx`) that receives the
+agents' streams (WHIP) and serves them to phones (WHEP).
 Repository: `kluthen/lol-mobile-watch` (private); this file is `deploy/vps/README_LOL_MOBILE_WATCH.md`.
 
 The VPS has **one shared Caddy** (`~/caddy`, container `caddy`). Its rules and the registration
@@ -20,72 +20,74 @@ lol-mobile-watch).
    (+ `.prev` / `.new` during a deploy) and its entry `caddy_lol-mobile-watch` in the `networks:` of
    `compose.yaml`. Never edit `conf/Caddyfile` or another app's files.
 4. This app is its own compose project (`name: lol-mobile-watch`, this directory). Run compose only
-   from `~/lol-mobile-watch`: it can only affect `lmw-api`.
-5. Port **8091** (never 8080 or 3000: the host firewall drops them, container-to-container included).
-6. **One secret: `.env`** (`RIOT_API=…`, mode 600) in this directory, nowhere else: not in the image,
-   not in `compose.yaml`, not in the site file, not in git.
+   from `~/lol-mobile-watch`: it can only affect `lmw-api` and `lmw-mediamtx`.
+5. Ports: **8091** (API) and **8889** (MediaMTX signalling) internal only; **8189 UDP+TCP** published
+   on the host for WebRTC media. Never 8080 or 3000 (the host firewall drops them). Docker-published
+   ports bypass ufw; do not edit the host firewall.
+6. **Secrets live only in `.env`** (mode 600, this directory): `RIOT_API` and
+   `MTX_AUTHINTERNALUSERS_0_PASS` (agents' publish password). Not in the images, `compose.yaml`,
+   `mediamtx.yml`, the site file, or git.
 
 ## How it is wired
 
 ```
-phone (tailnet) -> caddy :80, Host vps-5718ad52.tail7b2df4.ts.net
-                     |-- public IPv4 client ---------------------> 403
-                     |-- /api/* -- network caddy_lol-mobile-watch --> lmw-api:8091 --> Riot API
-                     '-- else ---- /srv/www/lol-mobile-watch (static Vue app, SPA fallback)
-phone --WebRTC (WHEP)--> MediaMTX on armenelos http://100.78.85.1:8889 (not on this VPS)
+browser ──https──> caddy :443  lol.upsilon-hub.com (Let's Encrypt)
+                     ├─ /api/*  ─ caddy_lol-mobile-watch ─> lmw-api:8091 ──> Riot API
+                     ├─ /mtx/*  ─ caddy_lol-mobile-watch ─> lmw-mediamtx:8889  (WHIP/WHEP signalling,
+                     │                                       prefix stripped; Location rewritten back)
+                     └─ else   ─ /srv/www/lol-mobile-watch (static Vue app, SPA fallback)
+phone / OBS <── WebRTC media ──> 51.210.178.153:8189 UDP (TCP fallback) ── lmw-mediamtx
 ```
 
 | Item | Value |
 |---|---|
-| Directory | `~/lol-mobile-watch`: `compose.yaml`, `.env`, `site/lol-mobile-watch.caddy` (copy of the live site file), `DEPLOYED_COMMIT(.prev)`, this README |
-| Container | `lmw-api`, image `lmw-api:vps` (distroless, non-root), read-only rootfs, caps dropped, 128 MB, no host port |
-| Network | `caddy_lol-mobile-watch` (external; only `caddy` and `lmw-api`) |
-| Static files | `~/caddy/www/lol-mobile-watch/` (previous version in `lol-mobile-watch.prev/`), incl. `config.json` (`mediamtx_url`) |
+| Directory | `~/lol-mobile-watch`: `compose.yaml`, `mediamtx.yml`, `.env`, `site/lol-mobile-watch.caddy` (copy of the live site file), `DEPLOYED_COMMIT(.prev)`, this README |
+| `lmw-api` | image `lmw-api:vps` (built from the repo, distroless, non-root), read-only rootfs, caps dropped, 128 MB, no host port |
+| `lmw-mediamtx` | image `bluenviron/mediamtx:1.21.3`, WebRTC only, read-only rootfs, caps dropped, 256 MB; advertises `51.210.178.153` as its only ICE host |
+| Network | `caddy_lol-mobile-watch` (external; only `caddy`, `lmw-api`, `lmw-mediamtx`) |
+| Static files | `~/caddy/www/lol-mobile-watch/` (previous version in `lol-mobile-watch.prev/`), incl. `config.json` (`mediamtx_url`: `https://lol.upsilon-hub.com/mtx`) |
 | Site file | `~/caddy/conf/sites/lol-mobile-watch.caddy` |
 
-## Access (what is enforced, as of 2026-11-03)
+## Access (as of 2026-11-03: deliberately minimal, to harden later)
 
-Caddy runs behind Docker's port publishing. Measured with a temporary header echoing
-`{remote_host}`:
+- Web app and API: **public, no auth, no rate limit**. The Riot key is a development key
+  (100 requests / 2 min, expires every 24 h): anyone can exhaust it.
+- MediaMTX **publish**: user `agent`, password `MTX_AUTHINTERNALUSERS_0_PASS` from `.env`. In OBS /
+  the agent: Bearer token `agent:<password>` (`mediamtx_bearer` in the agent config). Tested: wrong
+  or missing token → 401.
+- MediaMTX **read**: open to anyone who knows a path.
 
-| Client | Address seen by Caddy |
-|---|---|
-| tailnet (phone, laptop), IPv4 or IPv6 | `10.0.3.1` (gateway of `caddy_filetstudio`) |
-| internet, IPv4 | the real public address |
-| internet, IPv6 (`2001:41d0:305:2100::a842`) | `10.0.3.1` too |
-
-So the site file rejects **public IPv4** (`not remote_ip private_ranges 100.64.0.0/10` → 403), but
-cannot tell a tailnet client from an internet IPv6 client that sends the right `Host` header. The
-name is not in public DNS and no certificate is issued for it, so it is obscure, not protected.
-Real tailnet-only options (host-level, need the owner): `tailscale serve` on a port other than 443
-(443 on the Tailscale IP is FiletStudio's deploy channel), or app-level auth. The deploy script
-checks the public-IPv4 case (expects 403) after every deploy.
+Finding kept for later (tailnet-only attempt, same day): behind Docker port publishing, Caddy sees
+tailnet clients and public-IPv6 clients as `10.0.3.1` (gateway of `caddy_filetstudio`); only public
+IPv4 clients keep their address. `remote_ip` cannot restrict a site to the tailnet on this host.
 
 ## Update (from the repo, on the dev machine)
 
 ```bash
-deploy/vps/deploy.sh            # builds web + API, ships them, restarts lmw-api, validates + reloads Caddy
+deploy/vps/deploy.sh            # builds web + API, ships them, (re)starts containers, validates + reloads Caddy
 ```
 
 It builds `web/dist` (+ `config.json`), builds `lmw-api:vps` locally and loads it here
-(`docker save | ssh docker load`), swaps the static directory atomically, runs
-`docker compose up -d` here, then backup → write → validate → reload of the site file (old file put
-back if validation fails), and checks filetstudio / infinite-flow still answer.
+(`docker save | ssh docker load`), swaps the static directory atomically, generates the MediaMTX
+publish password in `.env` if missing, runs `docker compose up -d` here, then backup → write →
+validate → reload of the site file (old file put back if validation fails), and checks
+filetstudio / infinite-flow still answer plus the app's own endpoints.
 First install only: `deploy/vps/deploy.sh register` (network, `docker network connect`,
-`~/caddy/compose.yaml` entry with a backup, `.env` sent over stdin).
+`~/caddy/compose.yaml` entry with a backup, `RIOT_API` sent over stdin).
 
 ## Day-to-day (on this VPS)
 
 ```bash
 cd ~/lol-mobile-watch
 docker compose ps
-docker compose logs --tail 50 api
-docker compose restart api                    # only lmw-api
+docker compose logs --tail 50 api            # or: mediamtx
+docker compose restart api                   # only lmw-api (or mediamtx)
 cat DEPLOYED_COMMIT
+grep ^MTX_AUTHINTERNALUSERS_0_PASS .env      # agents' publish password
 ```
 
-Change the Riot key (development keys expire every 24 h): edit `.env`, then
-`docker compose up -d` (recreates `lmw-api` only).
+Change the Riot key (development keys expire every 24 h) or the publish password: edit `.env`,
+then `docker compose up -d` (recreates only what changed).
 
 ## Rollback
 
@@ -97,7 +99,7 @@ The API image is rebuilt on each deploy: to roll it back, redeploy the previous 
 ## Down / removal
 
 ```bash
-cd ~/lol-mobile-watch && docker compose down          # stops lmw-api only
+cd ~/lol-mobile-watch && docker compose down          # stops lmw-api and lmw-mediamtx only
 # full removal (README_SHARED_CADDY.md §3): delete the site file (validate, reload),
 # docker network disconnect caddy_lol-mobile-watch caddy, remove the entry from
 # ~/caddy/compose.yaml, docker network rm caddy_lol-mobile-watch, rm -r ~/caddy/www/lol-mobile-watch*
@@ -106,7 +108,16 @@ cd ~/lol-mobile-watch && docker compose down          # stops lmw-api only
 ## Checks
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' http://vps-5718ad52.tail7b2df4.ts.net/          # 200 from the tailnet
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: vps-5718ad52.tail7b2df4.ts.net' http://51.210.178.153/   # 403 from public IPv4
-docker exec caddy nc -zv -w3 lmw-api 8091                                                 # open
+curl -sI https://lol.upsilon-hub.com | head -1                                            # HTTP/2 200
+curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/sdp' \
+  --data 'v=0' https://lol.upsilon-hub.com/mtx/check/whip                                   # 401 (no token)
+docker exec caddy nc -zv -w3 lmw-api 8091; docker exec caddy nc -zv -w3 lmw-mediamtx 8889  # open
 ```
+
+End-to-end media check from any machine (repo `tools/webrtccheck`, publishes a dummy H264 stream
+over WHIP then reads it over WHEP; expect "OK" and ~30 packets/s):
+
+```bash
+MTX_BEARER=agent:<password> go run ./tools/webrtccheck -base https://lol.upsilon-hub.com/mtx
+```
+First run 2026-11-03 from armenelos: ICE connected both ways, 150 packets in 5 s, DELETE 200.

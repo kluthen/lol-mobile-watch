@@ -1,6 +1,6 @@
-# lol-mobile-watch on the VPS — relay API only (the web app is static, served by the shared Caddy
-# from ~/caddy/www/lol-mobile-watch). Runbook: ~/lol-mobile-watch/README_LOL_MOBILE_WATCH.md.
-# Always run from ~/lol-mobile-watch: it can only affect lmw-api.
+# lol-mobile-watch on the VPS — relay API + MediaMTX (the web app is static, served by the shared
+# Caddy from ~/caddy/www/lol-mobile-watch). Runbook: ~/lol-mobile-watch/README_LOL_MOBILE_WATCH.md.
+# Always run from ~/lol-mobile-watch: it can only affect lmw-api and lmw-mediamtx.
 name: lol-mobile-watch
 
 services:
@@ -8,7 +8,7 @@ services:
     image: lmw-api:vps
     container_name: lmw-api
     restart: unless-stopped
-    env_file: .env              # RIOT_API only (chmod 600, never in git, never in the site file)
+    env_file: .env              # RIOT_API (chmod 600, never in git, never in the site file)
     environment:
       LISTEN: ":8091"           # never 8080/3000: dropped by the host firewall (DOCKER-USER)
     expose: ["8091"]            # no host port: Caddy reaches it over caddy_lol-mobile-watch
@@ -18,6 +18,23 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 128m
     pids_limit: 64
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.21.3
+    container_name: lmw-mediamtx
+    restart: unless-stopped
+    env_file: .env              # MTX_AUTHINTERNALUSERS_0_PASS (agents' publish password)
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+    expose: ["8889"]            # WHIP/WHEP over HTTP, behind Caddy (/mtx/…)
+    ports:                      # WebRTC media, public (Docker-published ports bypass ufw)
+      - "8189:8189/udp"
+      - "8189:8189/tcp"
+    networks: [caddy_lol-mobile-watch]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
 
 networks:
   caddy_lol-mobile-watch:

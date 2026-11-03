@@ -30,7 +30,7 @@ ou `-config <fichier>`.
 | `spectator_host` | `spectator.{platform}.lol.pvp.net:8080` | serveur spectateur |
 | `obs_ws_url` / `obs_password` | `ws://127.0.0.1:4455` / vide | obs-websocket |
 | `obs_scene` | `Spectateur` | scène sélectionnée avant le stream (vide = inchangée) |
-| `mediamtx_url` / `mediamtx_bearer` | `http://100.78.85.1:8889` | cible WHIP `<url>/<path>/whip` |
+| `mediamtx_url` / `mediamtx_bearer` | `https://lol.upsilon-hub.com/mtx` / vide | cible WHIP `<url>/<path>/whip` ; jeton `agent:<mot de passe>` (sur le VPS : `MTX_AUTHINTERNALUSERS_0_PASS` dans `~/lol-mobile-watch/.env`) |
 | `stream_path` | `agent_id` | chemin MediaMTX |
 | `central_url` / `enrollment_token` | vide | service central (pas encore implémenté) |
 

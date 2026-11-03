@@ -47,7 +47,7 @@ func Defaults() Config {
 		SpectatorHost: "spectator.{platform}.lol.pvp.net:8080",
 		OBSURL:        "ws://127.0.0.1:4455",
 		OBSScene:      "Spectateur",
-		MediaMTXURL:   "http://100.78.85.1:8889",
+		MediaMTXURL:   "https://lol.upsilon-hub.com/mtx",
 	}
 }
 
