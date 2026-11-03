@@ -5,6 +5,7 @@ Mobile web app (static, served by the shared Caddy), relay API (`lmw-api`, Go) t
 Riot Games API with the key kept server-side, and MediaMTX (`lmw-mediamtx`) that receives the
 agents' streams (WHIP) and serves them to phones (WHEP).
 Repository: `kluthen/lol-mobile-watch` (private); this file is `deploy/vps/README_LOL_MOBILE_WATCH.md`.
+MediaMTX in detail (publish/read rules, OBS settings, troubleshooting): `docs/mediamtx.md` in the repo.
 
 The VPS has **one shared Caddy** (`~/caddy`, container `caddy`). Its rules and the registration
 procedure: **`~/README_SHARED_CADDY.md`** (read it first; this file only adds what is specific to

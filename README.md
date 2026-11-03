@@ -74,6 +74,7 @@ deploy/vps/deploy.sh            # build web + API, envoi, (re)démarrage, reload
 Les agents publient **via Tailscale uniquement** vers `http://100.126.172.117:8889/<pc>/whip` avec le
 jeton `agent:<mot de passe>` (dans `~/lol-mobile-watch/.env` sur le VPS) ; la lecture est publique
 (`https://lol.upsilon-hub.com/mtx/<pc>/whep`).
+**Configuration MediaMTX (OBS, jeton, droits, dépannage) : [`docs/mediamtx.md`](docs/mediamtx.md).**
 Runbook (règles du VPS, secrets, rollback) : [`deploy/vps/README_LOL_MOBILE_WATCH.md`](deploy/vps/README_LOL_MOBILE_WATCH.md),
 copié sur le VPS dans `~/lol-mobile-watch/`.
 
