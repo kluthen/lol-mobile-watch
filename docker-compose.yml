@@ -1,0 +1,28 @@
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    container_name: mediamtx
+    restart: unless-stopped
+    # host network: WebRTC (UDP 8189) advertises the host's real IPs as ICE candidates,
+    # so phones on the LAN / Tailscale can reach it without extra NAT config.
+    network_mode: host
+    environment:
+      # Only WebRTC (WHIP ingest from OBS + WHEP playback for the web app)
+      MTX_RTSP: "no"
+      MTX_RTMP: "no"
+      MTX_HLS: "no"
+      MTX_SRT: "no"
+      MTX_WEBRTC: "yes"
+      MTX_WEBRTCADDRESS: ":8889"
+      MTX_WEBRTCLOCALUDPADDRESS: ":8189"
+      MTX_API: "yes"
+      MTX_APIADDRESS: "127.0.0.1:9997"
+
+  web:
+    build: ./web
+    container_name: screen-viewer
+    restart: unless-stopped
+    ports:
+      - "8090:80"
+    depends_on:
+      - mediamtx

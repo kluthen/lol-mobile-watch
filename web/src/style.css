@@ -1,0 +1,42 @@
+:root {
+  color-scheme: dark;
+  --bg: #000;
+  --fg: #f5f5f5;
+  --muted: #9a9a9a;
+  --live: #e5484d;
+  --ok: #30a46c;
+  --bar: rgba(0, 0, 0, 0.55);
+}
+* { box-sizing: border-box; }
+html, body, #app { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+  font-family: system-ui, -apple-system, sans-serif; overscroll-behavior: none; }
+
+.stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+  background: var(--bg); user-select: none; -webkit-tap-highlight-color: transparent; }
+.stage video { width: 100%; height: 100%; object-fit: contain; background: var(--bg); }
+
+.overlay { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px;
+  align-items: center; justify-content: center; text-align: center; padding: 16px; pointer-events: none; }
+.overlay p { margin: 0; font-size: 1.05rem; }
+.overlay small { color: var(--muted); word-break: break-all; }
+
+.spinner { width: 36px; height: 36px; border-radius: 50%; border: 3px solid #333;
+  border-top-color: var(--fg); animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 8px;
+  padding: 10px max(16px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: linear-gradient(transparent, var(--bar) 40%); transition: opacity 0.3s; }
+.bar.hidden { opacity: 0; pointer-events: none; }
+.spacer { flex: 1; }
+
+.bar button { min-width: 44px; height: 44px; padding: 0 12px; border: 0; border-radius: 22px;
+  background: rgba(255, 255, 255, 0.14); color: var(--fg); font-size: 1rem; cursor: pointer;
+  max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar button:active { background: rgba(255, 255, 255, 0.28); }
+
+.badge { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: 600;
+  color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.badge.playing { color: var(--fg); }
+.badge.playing i { background: var(--live); box-shadow: 0 0 8px var(--live); }
