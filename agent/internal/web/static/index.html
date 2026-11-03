@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent spectateur</title>
+<style>
+  :root { --bg:#f6f6f4; --card:#fff; --fg:#1d1d1b; --muted:#6b6b66; --line:#e2e2dd;
+          --ok:#2f8f5b; --bad:#c2413b; --warn:#b7791f; --accent:#2b5fd9; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141413; --card:#1e1e1c; --fg:#ececea; --muted:#9a9a94; --line:#33332f;
+            --ok:#4cc38a; --bad:#ef6a62; --warn:#e0a33a; --accent:#6d93f0; }
+  }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui,sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:24px 16px 48px; display:grid; gap:16px; }
+  h1 { font-size:1.3rem; margin:0 } h2 { font-size:1rem; margin:0 0 12px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .row { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+  .spacer { flex:1 }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px }
+  .pill { display:inline-flex; align-items:center; gap:6px; font-weight:600; font-size:.85rem }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--muted) }
+  .ok .dot { background:var(--ok) } .bad .dot { background:var(--bad) } .warn .dot { background:var(--warn) }
+  .muted { color:var(--muted); font-size:.85rem; word-break:break-word }
+  label { display:grid; gap:4px; font-size:.85rem; color:var(--muted) }
+  input, select { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px;
+                  background:var(--bg); color:var(--fg); width:100% }
+  form { display:grid; gap:12px }
+  button { font:inherit; font-weight:600; padding:9px 16px; border-radius:8px; border:0; cursor:pointer;
+           background:var(--accent); color:#fff }
+  button.secondary { background:transparent; color:var(--fg); border:1px solid var(--line) }
+  button:disabled { opacity:.5; cursor:not-allowed }
+  .switch { position:relative; width:52px; height:30px; flex:none }
+  .switch input { opacity:0; width:0; height:0 }
+  .switch span { position:absolute; inset:0; background:var(--line); border-radius:15px; transition:.2s; cursor:pointer }
+  .switch span::before { content:""; position:absolute; width:24px; height:24px; left:3px; top:3px;
+                         background:#fff; border-radius:50%; transition:.2s }
+  .switch input:checked + span { background:var(--ok) }
+  .switch input:checked + span::before { transform:translateX(22px) }
+  #msg { min-height:1.2em } #msg.err { color:var(--bad) }
+  code { font-size:.85em }
+</style>
+</head>
+<body>
+<main>
+  <div class="row">
+    <h1>Agent spectateur</h1><span class="spacer"></span>
+    <span class="muted">Système</span>
+    <label class="switch" title="Activer / désactiver l'agent">
+      <input type="checkbox" id="enabled"><span></span>
+    </label>
+  </div>
+
+  <section class="grid">
+    <div class="card"><h2>Client League</h2>
+      <div id="lol" class="pill"><i class="dot"></i><span>…</span></div>
+      <p class="muted" id="lol-detail"></p></div>
+    <div class="card"><h2>OBS</h2>
+      <div id="obs" class="pill"><i class="dot"></i><span>…</span></div>
+      <p class="muted" id="obs-detail"></p></div>
+  </section>
+
+  <section class="card">
+    <div class="row"><h2>Session</h2><span class="spacer"></span>
+      <button class="secondary" id="stop" type="button">Arrêter</button></div>
+    <div id="session" class="muted">Aucune session.</div>
+  </section>
+
+  <section class="card">
+    <h2>Lancer un visionnage</h2>
+    <form id="watch">
+      <div class="grid">
+        <label>Plateforme
+          <select name="platform">
+            <option>EUW1</option><option>EUN1</option><option>NA1</option><option>KR</option>
+            <option>BR1</option><option>LA1</option><option>LA2</option><option>OC1</option>
+            <option>TR1</option><option>RU</option><option>JP1</option>
+          </select></label>
+        <label>Game ID <input name="game_id" inputmode="numeric" required pattern="[0-9]+"></label>
+        <label>Chemin du flux (optionnel) <input name="stream_path" placeholder="par défaut : id de l'agent"></label>
+      </div>
+      <label>Clé spectateur (observers.encryptionKey)
+        <input name="encryption_key" required autocomplete="off"></label>
+      <div class="row"><button id="go">Regarder</button><span id="msg"></span></div>
+    </form>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+let status = null, busy = false;
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} :
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+function pill(el, cls, text) { el.className = 'pill ' + cls; el.querySelector('span').textContent = text; }
+function msg(text, err) { const m = $('#msg'); m.textContent = text || ''; m.className = err ? 'err' : ''; }
+
+function render(s) {
+  status = s;
+  $('#enabled').checked = s.enabled;
+  pill($('#lol'), s.lol.available ? 'ok' : 'bad', s.lol.available ? 'Disponible' : 'Indisponible');
+  $('#lol-detail').textContent = s.lol.available ? 'Phase : ' + s.lol.phase : s.lol.error;
+  const o = s.obs;
+  pill($('#obs'), !o.available ? 'bad' : o.streaming ? 'ok' : 'warn',
+       !o.available ? 'Indisponible' : o.streaming ? 'En diffusion' : 'Prêt (pas de stream)');
+  $('#obs-detail').textContent = o.available
+    ? `OBS ${o.obs_version} · websocket ${o.websocket_version}` + (o.timecode ? ' · ' + o.timecode : '')
+    : o.error;
+  const ss = s.session, box = $('#session');
+  if (!ss) box.textContent = 'Aucune session.';
+  else box.innerHTML = '';
+  if (ss) {
+    const lines = [
+      `${ss.state === 'streaming' ? '🔴 En diffusion' : ss.state === 'error' ? '⚠️ Erreur' : '⏳ Démarrage'} — ${ss.platform} ${ss.game_id}`,
+      `WHEP (lecture) : ${ss.whep_url}`,
+      ss.error ? 'Erreur : ' + ss.error : '',
+    ];
+    for (const l of lines.filter(Boolean)) { const p = document.createElement('div'); p.textContent = l; box.append(p); }
+  }
+  $('#stop').disabled = !ss;
+  $('#go').disabled = busy || !s.ready;
+  $('#go').title = s.ready ? '' : (!s.enabled ? 'Agent désactivé' : ss ? 'Session en cours' : 'League ou OBS indisponible');
+}
+
+async function poll() {
+  try { render(await api('/api/status')); } catch (e) { msg('Agent injoignable : ' + e.message, true); }
+}
+
+$('#enabled').addEventListener('change', async (e) => {
+  try { render(await api('/api/enabled', { enabled: e.target.checked })); msg(''); }
+  catch (err) { msg(err.message, true); poll(); }
+});
+$('#stop').addEventListener('click', async () => {
+  try { render(await api('/api/stop', {})); msg('Session arrêtée.'); } catch (e) { msg(e.message, true); }
+});
+$('#watch').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const body = { platform: f.get('platform'), game_id: Number(f.get('game_id')),
+                 encryption_key: f.get('encryption_key').trim() };
+  if (f.get('stream_path').trim()) body.stream_path = f.get('stream_path').trim();
+  busy = true; msg('Lancement…'); if (status) render(status);
+  try { await api('/api/watch', body); msg('Stream lancé.'); }
+  catch (err) { msg(err.message, true); }
+  finally { busy = false; poll(); }
+});
+
+poll(); setInterval(poll, 2000);
+</script>
+</body>
+</html>

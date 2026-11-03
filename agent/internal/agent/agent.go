@@ -1,0 +1,322 @@
+// Package agent holds the agent's state machine: availability of LoL and OBS,
+// the global on/off switch, and the watch session (spectate + stream).
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kluthen/lol-mobile-watch/agent/internal/lcu"
+	"github.com/kluthen/lol-mobile-watch/agent/internal/obs"
+)
+
+// LoL is the local League client (real: lcu.Client).
+type LoL interface {
+	Phase(ctx context.Context) (string, error)
+	Launch(ctx context.Context, a lcu.LaunchArgs) error
+}
+
+// OBS is the local OBS (real: obs.Client).
+type OBS interface {
+	Status(ctx context.Context) (obs.Status, error)
+	ConfigureWHIP(ctx context.Context, server, bearer string) error
+	SetScene(ctx context.Context, name string) error
+	StartStream(ctx context.Context) error
+	StopStream(ctx context.Context) error
+	WaitStreaming(ctx context.Context, want bool) error
+}
+
+type Options struct {
+	SpectatorHost  string // with {platform}
+	MediaMTXURL    string
+	MediaMTXBearer string
+	DefaultPath    string
+	OBSScene       string
+	KillGame       func() error
+	SaveEnabled    func(bool) error
+	PollInterval   time.Duration
+}
+
+// Errors mapped to HTTP statuses by the web layer.
+var (
+	ErrDisabled    = errors.New("agent désactivé")
+	ErrBusy        = errors.New("une session est déjà en cours")
+	ErrUnavailable = errors.New("client League ou OBS indisponible")
+	ErrInvalid     = errors.New("requête invalide")
+)
+
+type WatchRequest struct {
+	Platform      string `json:"platform"`       // EUW1, NA1, KR…
+	GameID        int64  `json:"game_id"`        // spectator-v5 gameId
+	EncryptionKey string `json:"encryption_key"` // spectator-v5 observers.encryptionKey
+	StreamPath    string `json:"stream_path,omitempty"`
+}
+
+var (
+	rePlatform = regexp.MustCompile(`^[A-Za-z]{2,4}[0-9]?$`)
+	reKey      = regexp.MustCompile(`^[A-Za-z0-9+/=]{8,256}$`)
+	rePath     = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+)
+
+// Validate rejects anything that could inject into the spectator command line.
+func (r WatchRequest) Validate() error {
+	switch {
+	case !rePlatform.MatchString(r.Platform):
+		return fmt.Errorf("%w: platform %q", ErrInvalid, r.Platform)
+	case r.GameID <= 0:
+		return fmt.Errorf("%w: game_id", ErrInvalid)
+	case !reKey.MatchString(r.EncryptionKey):
+		return fmt.Errorf("%w: encryption_key", ErrInvalid)
+	case r.StreamPath != "" && !rePath.MatchString(r.StreamPath):
+		return fmt.Errorf("%w: stream_path %q", ErrInvalid, r.StreamPath)
+	}
+	return nil
+}
+
+type Session struct {
+	Platform   string    `json:"platform"`
+	GameID     int64     `json:"game_id"`
+	StreamPath string    `json:"stream_path"`
+	WHIPURL    string    `json:"whip_url"`
+	WHEPURL    string    `json:"whep_url"`
+	State      string    `json:"state"` // starting | streaming | error
+	Error      string    `json:"error,omitempty"`
+	StartedAt  time.Time `json:"started_at"`
+}
+
+type LoLStatus struct {
+	Available bool   `json:"available"`
+	Phase     string `json:"phase,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+type OBSStatus struct {
+	Available bool `json:"available"`
+	obs.Status
+	Error string `json:"error,omitempty"`
+}
+
+type Status struct {
+	Enabled   bool      `json:"enabled"`
+	Ready     bool      `json:"ready"` // enabled + LoL + OBS + no session
+	LoL       LoLStatus `json:"lol"`
+	OBS       OBSStatus `json:"obs"`
+	Session   *Session  `json:"session"`
+	CheckedAt time.Time `json:"checked_at"`
+}
+
+type Agent struct {
+	lol  LoL
+	obs  OBS
+	opts Options
+	log  *slog.Logger
+
+	mu      sync.Mutex
+	enabled bool
+	lolSt   LoLStatus
+	obsSt   OBSStatus
+	session *Session
+	checked time.Time
+	opMu    sync.Mutex // serializes Watch/Stop
+}
+
+func New(lol LoL, o OBS, enabled bool, opts Options, log *slog.Logger) *Agent {
+	if opts.PollInterval == 0 {
+		opts.PollInterval = 3 * time.Second
+	}
+	if opts.KillGame == nil {
+		opts.KillGame = func() error { return nil }
+	}
+	if opts.SaveEnabled == nil {
+		opts.SaveEnabled = func(bool) error { return nil }
+	}
+	return &Agent{lol: lol, obs: o, opts: opts, log: log, enabled: enabled}
+}
+
+// Run polls LoL and OBS availability until ctx is done.
+func (a *Agent) Run(ctx context.Context) {
+	t := time.NewTicker(a.opts.PollInterval)
+	defer t.Stop()
+	for {
+		a.Refresh(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (a *Agent) Refresh(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	var ls LoLStatus
+	if phase, err := a.lol.Phase(ctx); err != nil {
+		ls.Error = err.Error()
+	} else {
+		ls.Available, ls.Phase = true, phase
+	}
+	var ob OBSStatus
+	if st, err := a.obs.Status(ctx); err != nil {
+		ob.Error = err.Error()
+	} else {
+		ob.Available, ob.Status = true, st
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ls.Available != a.lolSt.Available || ob.Available != a.obsSt.Available {
+		a.log.Info("disponibilité", "lol", ls.Available, "obs", ob.Available)
+	}
+	a.lolSt, a.obsSt, a.checked = ls, ob, time.Now()
+	// The stream died on its own (OBS stopped, network…): flag the session.
+	if s := a.session; s != nil && s.State == "streaming" && ob.Available && !ob.Streaming {
+		s.State, s.Error = "error", "le stream OBS s'est arrêté"
+	}
+}
+
+func (a *Agent) Status() Status {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st := Status{Enabled: a.enabled, LoL: a.lolSt, OBS: a.obsSt, CheckedAt: a.checked}
+	if a.session != nil {
+		s := *a.session
+		st.Session = &s
+	}
+	st.Ready = st.Enabled && st.LoL.Available && st.OBS.Available && st.Session == nil
+	return st
+}
+
+func (a *Agent) SetEnabled(ctx context.Context, on bool) error {
+	if !on {
+		if err := a.Stop(ctx); err != nil {
+			a.log.Warn("arrêt de session à la désactivation", "err", err)
+		}
+	}
+	a.mu.Lock()
+	a.enabled = on
+	a.mu.Unlock()
+	a.log.Info("agent", "enabled", on)
+	return a.opts.SaveEnabled(on)
+}
+
+func (a *Agent) streamURLs(path string) (whip, whep string) {
+	base := strings.TrimRight(a.opts.MediaMTXURL, "/") + "/" + path
+	return base + "/whip", base + "/whep"
+}
+
+// Watch launches the spectator for the given game and streams it to MediaMTX.
+func (a *Agent) Watch(ctx context.Context, r WatchRequest) (*Session, error) {
+	if err := r.Validate(); err != nil {
+		return nil, err
+	}
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+
+	a.Refresh(ctx)
+	st := a.Status()
+	switch {
+	case !st.Enabled:
+		return nil, ErrDisabled
+	case st.Session != nil && st.Session.State != "error":
+		return nil, ErrBusy
+	case !st.LoL.Available || !st.OBS.Available:
+		return nil, fmt.Errorf("%w: lol=%v obs=%v", ErrUnavailable, st.LoL.Available, st.OBS.Available)
+	}
+
+	path := r.StreamPath
+	if path == "" {
+		path = a.opts.DefaultPath
+	}
+	whip, whep := a.streamURLs(path)
+	s := &Session{
+		Platform: strings.ToUpper(r.Platform), GameID: r.GameID, StreamPath: path,
+		WHIPURL: whip, WHEPURL: whep, State: "starting", StartedAt: time.Now(),
+	}
+	a.setSession(s)
+	a.log.Info("watch", "platform", s.Platform, "game", s.GameID, "path", path)
+
+	fail := func(step string, err error) (*Session, error) {
+		err = fmt.Errorf("%s: %w", step, err)
+		a.log.Error("watch échoué", "err", err)
+		a.mu.Lock()
+		s.State, s.Error = "error", err.Error()
+		a.mu.Unlock()
+		cp := *s
+		return &cp, err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	if st.OBS.Streaming { // leftover stream: restart it on the new path
+		_ = a.obs.StopStream(ctx)
+		_ = a.obs.WaitStreaming(ctx, false)
+	}
+	if err := a.obs.ConfigureWHIP(ctx, whip, a.opts.MediaMTXBearer); err != nil {
+		return fail("configuration WHIP d'OBS", err)
+	}
+	if a.opts.OBSScene != "" {
+		if err := a.obs.SetScene(ctx, a.opts.OBSScene); err != nil {
+			return fail("scène OBS", err)
+		}
+	}
+	host := strings.ReplaceAll(a.opts.SpectatorHost, "{platform}", strings.ToLower(r.Platform))
+	if err := a.lol.Launch(ctx, lcu.LaunchArgs{
+		SpectatorHost: host, EncryptionKey: r.EncryptionKey, GameID: r.GameID, Platform: r.Platform,
+	}); err != nil {
+		return fail("lancement du spectateur", err)
+	}
+	if err := a.obs.StartStream(ctx); err != nil {
+		return fail("démarrage du stream", err)
+	}
+	if err := a.obs.WaitStreaming(ctx, true); err != nil {
+		return fail("démarrage du stream", err)
+	}
+
+	a.mu.Lock()
+	s.State = "streaming"
+	cp := *s
+	a.mu.Unlock()
+	return &cp, nil
+}
+
+// Stop ends the stream and closes the spectator game. No-op without a session.
+func (a *Agent) Stop(ctx context.Context) error {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	a.mu.Lock()
+	s := a.session
+	a.mu.Unlock()
+	if s == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	var errs []error
+	if st, err := a.obs.Status(ctx); err == nil && st.Streaming {
+		if err := a.obs.StopStream(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := a.opts.KillGame(); err != nil {
+		errs = append(errs, fmt.Errorf("fermeture du jeu: %w", err))
+	}
+	a.setSession(nil)
+	a.log.Info("stop", "game", s.GameID)
+	return errors.Join(errs...)
+}
+
+func (a *Agent) setSession(s *Session) {
+	a.mu.Lock()
+	a.session = s
+	a.mu.Unlock()
+}
