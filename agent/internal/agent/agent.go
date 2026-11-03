@@ -33,14 +33,15 @@ type OBS interface {
 }
 
 type Options struct {
-	SpectatorHost  string // with {platform}
-	MediaMTXURL    string
-	MediaMTXBearer string
-	DefaultPath    string
-	OBSScene       string
-	KillGame       func() error
-	SaveEnabled    func(bool) error
-	PollInterval   time.Duration
+	SpectatorHost     string // with {platform}
+	MediaMTXURL       string // publish (WHIP)
+	MediaMTXPublicURL string // read (WHEP), shown to users; empty = MediaMTXURL
+	MediaMTXBearer    string
+	DefaultPath       string
+	OBSScene          string
+	KillGame          func() error
+	SaveEnabled       func(bool) error
+	PollInterval      time.Duration
 }
 
 // Errors mapped to HTTP statuses by the web layer.
@@ -208,8 +209,12 @@ func (a *Agent) SetEnabled(ctx context.Context, on bool) error {
 }
 
 func (a *Agent) streamURLs(path string) (whip, whep string) {
-	base := strings.TrimRight(a.opts.MediaMTXURL, "/") + "/" + path
-	return base + "/whip", base + "/whep"
+	pub := a.opts.MediaMTXPublicURL
+	if pub == "" {
+		pub = a.opts.MediaMTXURL
+	}
+	return strings.TrimRight(a.opts.MediaMTXURL, "/") + "/" + path + "/whip",
+		strings.TrimRight(pub, "/") + "/" + path + "/whep"
 }
 
 // Watch launches the spectator for the given game and streams it to MediaMTX.

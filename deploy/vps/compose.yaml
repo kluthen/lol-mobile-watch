@@ -26,8 +26,12 @@ services:
     env_file: .env              # MTX_AUTHINTERNALUSERS_0_PASS (agents' publish password)
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
-    expose: ["8889"]            # WHIP/WHEP over HTTP, behind Caddy (/mtx/…)
-    ports:                      # WebRTC media, public (Docker-published ports bypass ufw)
+    expose: ["8889"]            # WHEP (read) over HTTP, behind Caddy (/mtx/…)
+    ports:
+      # WHIP (publish) for agents: tailnet only (bound to the VPS Tailscale address, like
+      # crochethub-mongodb; docker.service waits for that address at boot).
+      - "100.126.172.117:8889:8889"
+      # WebRTC media, public (Docker-published ports bypass ufw)
       - "8189:8189/udp"
       - "8189:8189/tcp"
     networks: [caddy_lol-mobile-watch]

@@ -58,12 +58,13 @@ func run(cfgPath string, log *slog.Logger) error {
 	defer o.Close()
 
 	a := agent.New(lol, o, state.Enabled, agent.Options{
-		SpectatorHost:  cfg.SpectatorHost,
-		MediaMTXURL:    cfg.MediaMTXURL,
-		MediaMTXBearer: cfg.MediaMTXBearer,
-		DefaultPath:    cfg.StreamPath,
-		OBSScene:       cfg.OBSScene,
-		KillGame:       proc.KillGame,
+		SpectatorHost:     cfg.SpectatorHost,
+		MediaMTXURL:       cfg.MediaMTXURL,
+		MediaMTXPublicURL: cfg.MediaMTXPublicURL,
+		MediaMTXBearer:    cfg.MediaMTXBearer,
+		DefaultPath:       cfg.StreamPath,
+		OBSScene:          cfg.OBSScene,
+		KillGame:          proc.KillGame,
 		SaveEnabled: func(on bool) error {
 			return config.SaveState(cfg.Path(), config.State{Enabled: on})
 		},

@@ -27,10 +27,14 @@ type Config struct {
 	OBSPassword string `json:"obs_password"`
 	OBSScene    string `json:"obs_scene"` // empty = keep current scene
 
-	// MediaMTX the stream is published to (WHIP): <mediamtx_url>/<path>/whip
-	MediaMTXURL    string `json:"mediamtx_url"`
-	MediaMTXBearer string `json:"mediamtx_bearer"`
-	StreamPath     string `json:"stream_path"` // empty = agent_id
+	// MediaMTX the stream is published to (WHIP): <mediamtx_url>/<path>/whip.
+	// On the VPS, publishing is tailnet-only (this PC must be on Tailscale).
+	MediaMTXURL string `json:"mediamtx_url"`
+	// Where viewers read it (WHEP), shown in the UI: <mediamtx_public_url>/<path>/whep.
+	// Empty = same as mediamtx_url.
+	MediaMTXPublicURL string `json:"mediamtx_public_url"`
+	MediaMTXBearer    string `json:"mediamtx_bearer"`
+	StreamPath        string `json:"stream_path"` // empty = agent_id
 
 	// Central service (not implemented yet).
 	CentralURL      string `json:"central_url"`
@@ -42,12 +46,13 @@ type Config struct {
 func Defaults() Config {
 	host, _ := os.Hostname()
 	return Config{
-		Listen:        "127.0.0.1:8765",
-		AgentID:       sanitizeID(host),
-		SpectatorHost: "spectator.{platform}.lol.pvp.net:8080",
-		OBSURL:        "ws://127.0.0.1:4455",
-		OBSScene:      "Spectateur",
-		MediaMTXURL:   "https://lol.upsilon-hub.com/mtx",
+		Listen:            "127.0.0.1:8765",
+		AgentID:           sanitizeID(host),
+		SpectatorHost:     "spectator.{platform}.lol.pvp.net:8080",
+		OBSURL:            "ws://127.0.0.1:4455",
+		OBSScene:          "Spectateur",
+		MediaMTXURL:       "http://100.126.172.117:8889",
+		MediaMTXPublicURL: "https://lol.upsilon-hub.com/mtx",
 	}
 }
 

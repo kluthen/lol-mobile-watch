@@ -21,7 +21,8 @@ lol-mobile-watch).
    `compose.yaml`. Never edit `conf/Caddyfile` or another app's files.
 4. This app is its own compose project (`name: lol-mobile-watch`, this directory). Run compose only
    from `~/lol-mobile-watch`: it can only affect `lmw-api` and `lmw-mediamtx`.
-5. Ports: **8091** (API) and **8889** (MediaMTX signalling) internal only; **8189 UDP+TCP** published
+5. Ports: **8091** (API) internal only; **8889** (MediaMTX signalling) internal for Caddy and published
+   **only on the Tailscale address** `100.126.172.117:8889` (agents' WHIP); **8189 UDP+TCP** published
    on the host for WebRTC media. Never 8080 or 3000 (the host firewall drops them). Docker-published
    ports bypass ufw; do not edit the host firewall.
 6. **Secrets live only in `.env`** (mode 600, this directory): `RIOT_API` and
@@ -36,6 +37,7 @@ browser ──https──> caddy :443  lol.upsilon-hub.com (Let's Encrypt)
                      ├─ /mtx/*  ─ caddy_lol-mobile-watch ─> lmw-mediamtx:8889  (WHIP/WHEP signalling,
                      │                                       prefix stripped; Location rewritten back)
                      └─ else   ─ /srv/www/lol-mobile-watch (static Vue app, SPA fallback)
+agent OBS ──http (tailnet)──> 100.126.172.117:8889 ──> lmw-mediamtx   (WHIP publish, only way in)
 phone / OBS <── WebRTC media ──> 51.210.178.153:8189 UDP (TCP fallback) ── lmw-mediamtx
 ```
 
@@ -52,9 +54,20 @@ phone / OBS <── WebRTC media ──> 51.210.178.153:8189 UDP (TCP fallback) 
 
 - Web app and API: **public, no auth, no rate limit**. The Riot key is a development key
   (100 requests / 2 min, expires every 24 h): anyone can exhaust it.
-- MediaMTX **publish**: user `agent`, password `MTX_AUTHINTERNALUSERS_0_PASS` from `.env`. In OBS /
-  the agent: Bearer token `agent:<password>` (`mediamtx_bearer` in the agent config). Tested: wrong
-  or missing token → 401.
+- MediaMTX **publish**: tailnet only **and** token. Agents publish to
+  `http://100.126.172.117:8889/<path>/whip` with Bearer token `agent:<password>`
+  (`MTX_AUTHINTERNALUSERS_0_PASS` in `.env`; `mediamtx_bearer` in the agent config). MediaMTX trusts
+  no proxy header and allows the `agent` user only from `MTX_AUTHINTERNALUSERS_0_IPS` = the gateway
+  of `caddy_lol-mobile-watch` (`10.0.6.1/32`, set by `deploy.sh`), which is how clients of the
+  tailnet-bound port appear; Caddy itself is `10.0.6.2`. Measured 2026-11-03:
+
+  | Publish attempt | Result |
+  |---|---|
+  | `https://lol.upsilon-hub.com/mtx/…/whip`, no token / right token | 401 / 401 |
+  | `http://100.126.172.117:8889/…/whip`, no token / right token | 401 / accepted |
+  | `51.210.178.153:8889` | closed |
+
+  If the network is ever recreated with another subnet, `deploy.sh` picks the new gateway up.
 - MediaMTX **read**: open to anyone who knows a path.
 
 Finding kept for later (tailnet-only attempt, same day): behind Docker port publishing, Caddy sees
@@ -118,6 +131,7 @@ End-to-end media check from any machine (repo `tools/webrtccheck`, publishes a d
 over WHIP then reads it over WHEP; expect "OK" and ~30 packets/s):
 
 ```bash
-MTX_BEARER=agent:<password> go run ./tools/webrtccheck -base https://lol.upsilon-hub.com/mtx
+MTX_BEARER=agent:<password> go run ./tools/webrtccheck \
+  -pub http://100.126.172.117:8889 -base https://lol.upsilon-hub.com/mtx   # publish via tailnet, read public
 ```
-First run 2026-11-03 from armenelos: ICE connected both ways, 150 packets in 5 s, DELETE 200.
+Runs 2026-11-03 from armenelos: ICE connected both ways, ~30 packets/s, DELETE 200.

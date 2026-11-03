@@ -2,7 +2,7 @@
 // it publishes a dummy H264 RTP stream over WHIP, reads it back over WHEP,
 // and reports ICE state, packets received, and session (Location) handling.
 //
-//	MTX_BEARER=agent:<pass> go run . -base https://lol.upsilon-hub.com/mtx -path check
+//	MTX_BEARER=agent:<pass> go run . -pub http://100.126.172.117:8889 -base https://lol.upsilon-hub.com/mtx
 package main
 
 import (
@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -23,19 +24,23 @@ import (
 )
 
 func main() {
-	base := flag.String("base", "https://lol.upsilon-hub.com/mtx", "MediaMTX base URL (WHIP/WHEP)")
+	base := flag.String("base", "https://lol.upsilon-hub.com/mtx", "MediaMTX base URL for reading (WHEP)")
+	pubBase := flag.String("pub", "http://100.126.172.117:8889", "MediaMTX base URL for publishing (WHIP; tailnet)")
 	path := flag.String("path", "webrtccheck", "stream path")
 	wait := flag.Duration("wait", 8*time.Second, "how long to read")
-	resolve := flag.String("resolve", "", "force the HTTP host to this IP (like curl --resolve), e.g. 51.210.178.153")
+	resolve := flag.String("resolve", "", "host=ip: dial ip for that host (like curl --resolve), e.g. lol.upsilon-hub.com=51.210.178.153")
 	flag.Parse()
-	if *resolve != "" {
+	if host, ip, ok := strings.Cut(*resolve, "="); ok {
 		d := &net.Dialer{Timeout: 10 * time.Second}
 		http.DefaultTransport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			_, port, _ := net.SplitHostPort(addr)
-			return d.DialContext(ctx, network, net.JoinHostPort(*resolve, port))
+			h, port, _ := net.SplitHostPort(addr)
+			if h == host {
+				addr = net.JoinHostPort(ip, port)
+			}
+			return d.DialContext(ctx, network, addr)
 		}
 	}
-	if err := run(*base, *path, os.Getenv("MTX_BEARER"), *wait); err != nil {
+	if err := run(*pubBase, *base, *path, os.Getenv("MTX_BEARER"), *wait); err != nil {
 		fmt.Println("ÉCHEC:", err)
 		os.Exit(1)
 	}
@@ -110,7 +115,7 @@ func del(sessionURL, bearer string) int {
 	return resp.StatusCode
 }
 
-func run(base, path, bearer string, wait time.Duration) error {
+func run(pubBase, base, path, bearer string, wait time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -128,7 +133,7 @@ func run(base, path, bearer string, wait time.Duration) error {
 	if _, err := pub.AddTransceiverFromTrack(track, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionSendonly}); err != nil {
 		return err
 	}
-	pubSession, err := negotiate(ctx, pub, base+"/"+path+"/whip", bearer)
+	pubSession, err := negotiate(ctx, pub, pubBase+"/"+path+"/whip", bearer)
 	if err != nil {
 		return fmt.Errorf("WHIP: %w", err)
 	}

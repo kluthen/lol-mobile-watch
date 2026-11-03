@@ -208,8 +208,10 @@ func (c *Client) SetScene(ctx context.Context, name string) error {
 	return c.Request(ctx, "SetCurrentProgramScene", map[string]any{"sceneName": name}, nil)
 }
 
-func (c *Client) StartStream(ctx context.Context) error { return c.Request(ctx, "StartStream", nil, nil) }
-func (c *Client) StopStream(ctx context.Context) error  { return c.Request(ctx, "StopStream", nil, nil) }
+func (c *Client) StartStream(ctx context.Context) error {
+	return c.Request(ctx, "StartStream", nil, nil)
+}
+func (c *Client) StopStream(ctx context.Context) error { return c.Request(ctx, "StopStream", nil, nil) }
 
 // WaitStreaming polls until the output is active or ctx expires.
 func (c *Client) WaitStreaming(ctx context.Context, want bool) error {

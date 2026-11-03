@@ -1,5 +1,6 @@
 # MediaMTX for lol-mobile-watch on the VPS (container lmw-mediamtx). WebRTC only.
-# Signalling (WHIP/WHEP over HTTPS) comes through the shared Caddy: https://lol.upsilon-hub.com/mtx/…
+# Read (WHEP) comes through the shared Caddy: https://lol.upsilon-hub.com/mtx/<path>/whep
+# Publish (WHIP) only over the tailnet: http://100.126.172.117:8889/<path>/whip
 # Media goes straight to the published port 8189 (UDP, TCP fallback) on the public IP.
 logLevel: info
 
@@ -15,20 +16,24 @@ playback: no
 webrtc: yes
 webrtcAddress: :8889            # reached by caddy over caddy_lol-mobile-watch (never 8080/3000)
 webrtcAllowOrigins: ["*"]
-webrtcTrustedProxies: ["10.0.0.0/8"]
+# No trusted proxies: X-Forwarded-For is ignored, so the address checked below is the real peer:
+# Caddy (10.0.6.2) for /mtx, the network gateway (10.0.6.1) for the tailnet-bound port.
 webrtcLocalUDPAddress: :8189
 webrtcLocalTCPAddress: :8189
 # Container addresses are useless to clients: advertise only the VPS public address.
 webrtcIPsFromInterfaces: no
 webrtcAdditionalHosts: ["51.210.178.153"]
 
-# Publishing needs credentials: OBS "Bearer Token" = agent:<password>
-# (password from .env: MTX_AUTHINTERNALUSERS_0_PASS). Reading is open for now.
+# Publishing needs credentials AND must come in through the tailnet-bound port:
+#   OBS "Bearer Token" = agent:<password> (MTX_AUTHINTERNALUSERS_0_PASS in .env)
+#   source = gateway of caddy_lol-mobile-watch, as seen for 100.126.172.117:8889
+#   (MTX_AUTHINTERNALUSERS_0_IPS in .env, set by deploy.sh from `docker network inspect`).
+# Publishing through Caddy (/mtx) is therefore refused. Reading is open for now.
 authMethod: internal
 authInternalUsers:
   - user: agent
     pass: change-me-in-env
-    ips: []
+    ips: ["255.255.255.255/32"]   # overridden from .env; matches nothing if the override is missing
     permissions:
       - action: publish
   - user: any

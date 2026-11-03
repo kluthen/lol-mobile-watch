@@ -21,7 +21,7 @@ Regarder depuis un mobile une partie de League of Legends en cours : on choisit 
 | [`web/`](web/) | App mobile Vue 3 : recherche Riot ID, partie en cours, lecteur WebRTC (client WHEP minimal) | fonctionne ; « Regarder » ouvre le flux configuré, sans attribution d'agent |
 | [`agent/`](agent/) | Agent Windows en Go : client LoL (LCU) + OBS, UI et API locales ([README](agent/README.md)) | testé sous Linux avec un faux client LoL ; à valider sur Windows |
 | [`api/`](api/) | API relais en Go : Riot ID → compte → partie en cours (clé Riot côté serveur, cache) | recherche faite ; agents et sessions à faire |
-| [`tools/webrtccheck/`](tools/webrtccheck/) | Diagnostic sans OBS : publie un faux flux H264 (WHIP), le relit (WHEP) | `MTX_BEARER=agent:<mdp> go run ./tools/webrtccheck` |
+| [`tools/webrtccheck/`](tools/webrtccheck/) | Diagnostic sans OBS : publie un faux flux H264 (WHIP), le relit (WHEP) | `MTX_BEARER=agent:<mdp> go run ./tools/webrtccheck` (publie via Tailscale, lit en public) |
 | Infra | Terraform (Scaleway) puis Kubernetes pour API, front et MediaMTX | à faire |
 
 ## Démarrage local
@@ -71,8 +71,9 @@ deploy/vps/deploy.sh register   # une seule fois : réseau, branchement Caddy, .
 deploy/vps/deploy.sh            # build web + API, envoi, (re)démarrage, reload Caddy, vérifications
 ```
 
-Les agents publient vers `https://lol.upsilon-hub.com/mtx/<pc>/whip` avec le jeton
-`agent:<mot de passe>` (dans `~/lol-mobile-watch/.env` sur le VPS).
+Les agents publient **via Tailscale uniquement** vers `http://100.126.172.117:8889/<pc>/whip` avec le
+jeton `agent:<mot de passe>` (dans `~/lol-mobile-watch/.env` sur le VPS) ; la lecture est publique
+(`https://lol.upsilon-hub.com/mtx/<pc>/whep`).
 Runbook (règles du VPS, secrets, rollback) : [`deploy/vps/README_LOL_MOBILE_WATCH.md`](deploy/vps/README_LOL_MOBILE_WATCH.md),
 copié sur le VPS dans `~/lol-mobile-watch/`.
 
@@ -99,7 +100,7 @@ UI et API locales sur `http://127.0.0.1:8765`.
 
 - Site et API publics sans authentification ni limite de requêtes (à durcir) : la clé Riot de
   développement peut être épuisée par n'importe qui.
-- MediaMTX du VPS : publication protégée par jeton, lecture ouverte. Le MediaMTX local (compose)
+- MediaMTX du VPS : publication réservée au tailnet + jeton, lecture ouverte. Le MediaMTX local (compose)
   n'a aucune authentification : réservé au développement.
 - Le spectateur Riot a environ 3 min de retard, non réductible.
 - Un PC agent = une partie à la fois ; le compte LoL du PC ne peut pas jouer pendant ce temps.

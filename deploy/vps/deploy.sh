@@ -75,6 +75,12 @@ if ! grep -q '^MTX_AUTHINTERNALUSERS_0_PASS=' .env; then
   (umask 077; echo "MTX_AUTHINTERNALUSERS_0_PASS=$(head -c 24 /dev/urandom | base64 | tr -d '/+=' )" >> .env)
   echo "mot de passe de publication MediaMTX généré dans ~/$APP/.env"
 fi
+# Publish allowed only from the tailnet-bound port: MediaMTX sees those clients as the gateway of
+# caddy_lol-mobile-watch (measured 2026-11-03), Caddy's own address is .2.
+GW=$(docker network inspect caddy_lol-mobile-watch --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
+[ -n "$GW" ] || { echo "passerelle de caddy_lol-mobile-watch introuvable"; exit 1; }
+grep -v '^MTX_AUTHINTERNALUSERS_0_IPS=' .env > .env.tmp || true
+echo "MTX_AUTHINTERNALUSERS_0_IPS=$GW/32" >> .env.tmp; chmod 600 .env.tmp; mv .env.tmp .env
 # Static files: atomic swap, previous version kept as $APP.prev
 W=~/caddy/www
 rm -rf "$W/$APP.prev"; [ -d "$W/$APP" ] && mv "$W/$APP" "$W/$APP.prev"; mv "$W/$APP.new" "$W/$APP"
@@ -104,6 +110,8 @@ REMOTE
   chk "/config.json (200)" "https://$SITE_NAME/config.json"
   chk "/api/players invalide (400)" "https://$SITE_NAME/api/players/xx/a/b"
   chk "/mtx WHIP sans jeton (401)" -X POST -H 'Content-Type: application/sdp' --data 'v=0' "https://$SITE_NAME/mtx/check/whip"
+  [ -n "${MTX_BEARER:-}" ] && chk "/mtx WHIP avec jeton (401: pas tailnet)" -X POST -H 'Content-Type: application/sdp' -H "Authorization: Bearer $MTX_BEARER" --data 'v=0' "https://$SITE_NAME/mtx/check/whip"
+  [ -n "${MTX_BEARER:-}" ] && chk "tailnet WHIP avec jeton (400: auth OK)" -X POST -H 'Content-Type: application/sdp' -H "Authorization: Bearer $MTX_BEARER" --data 'v=0' "http://100.126.172.117:8889/check/whip"
   chk "/mtx WHEP flux absent (404)" -X POST -H 'Content-Type: application/sdp' --data 'v=0' "https://$SITE_NAME/mtx/check/whep"
 }
 
