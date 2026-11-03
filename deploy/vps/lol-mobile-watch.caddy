@@ -1,0 +1,33 @@
+# lol-mobile-watch — site block in the VPS shared Caddy (~/caddy). Owned by lol-mobile-watch:
+# only this file is ours. Runbook: ~/lol-mobile-watch/README_LOL_MOBILE_WATCH.md.
+# Source of truth: repo kluthen/lol-mobile-watch, deploy/vps/lol-mobile-watch.caddy.
+#
+# Meant for the tailnet only (for now): plain HTTP on the MagicDNS name (WireGuard encrypts).
+# Caddy sits behind Docker's port publishing, which hides the client address of tailnet AND
+# public-IPv6 clients (both show up as the caddy_filetstudio gateway, 10.0.3.1); public IPv4
+# clients keep their real address. So the filter below rejects public IPv4 only: it is NOT a
+# full tailnet-only guarantee (see README_LOL_MOBILE_WATCH.md, "Access").
+# `route` keeps the written order (otherwise `handle` runs before `respond`).
+# Static app in /srv/www/lol-mobile-watch; API in container lmw-api:8091 over the network
+# caddy_lol-mobile-watch (shared only by Caddy and lmw-api). No secrets here.
+http://vps-5718ad52.tail7b2df4.ts.net {
+    route {
+        @public not remote_ip private_ranges 100.64.0.0/10
+        respond @public "Tailscale only" 403
+
+        handle /api/* {
+            reverse_proxy lmw-api:8091
+        }
+
+        handle {
+            root * /srv/www/lol-mobile-watch
+            encode zstd gzip
+            @assets path /assets/*
+            header @assets Cache-Control "public, max-age=31536000, immutable"
+            header /index.html Cache-Control "no-cache"
+            header /config.json Cache-Control "no-store"
+            try_files {path} /index.html
+            file_server
+        }
+    }
+}

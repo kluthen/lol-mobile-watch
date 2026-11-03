@@ -1,149 +1,27 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
-import { WhepClient, StreamOfflineError } from './whep.js'
+import { ref, onMounted } from 'vue'
+import Search from './components/Search.vue'
+import Player from './components/Player.vue'
+import { loadDataDragon } from './ddragon.js'
 
+// ?path=xxx opens the player directly (as before).
 const params = new URLSearchParams(location.search)
-const LS_KEY = 'screen-viewer:path'
+const view = ref(params.has('path') ? 'player' : 'search')
+const streamPath = ref(params.get('path') || '')
 
-// Server defaults to the host serving this page, port 8889 (MediaMTX WebRTC).
-// Override with ?server=http://host:8889 and ?path=xxx
-const server = params.get('server') || `${location.protocol}//${location.hostname}:8889`
-const path = ref(params.get('path') || safeGet(LS_KEY) || 'live')
+function get(k, d) { try { return localStorage.getItem(k) ?? d } catch { return d } }
 
-const video = ref(null)
-const stage = ref(null)
-const status = ref('idle') // idle | connecting | playing | offline | lost | error
-const errorMsg = ref('')
-const muted = ref(true)
-const showUi = ref(true)
-
-let client = null
-let retryTimer = null
-let hideTimer = null
-let stopped = false
-
-const whepUrl = computed(() => `${server.replace(/\/$/, '')}/${path.value}/whep`)
-
-const label = computed(() => ({
-  idle: 'En attente',
-  connecting: 'Connexion…',
-  playing: 'En direct',
-  offline: `Aucun flux publié sur « ${path.value} » — en attente d'OBS…`,
-  lost: 'Connexion WebRTC perdue — reconnexion…',
-  error: errorMsg.value || 'Erreur',
-})[status.value])
-
-function safeGet(k) { try { return localStorage.getItem(k) } catch { return null } }
-function safeSet(k, v) { try { localStorage.setItem(k, v) } catch {} }
-
-function scheduleRetry(ms = 2000) {
-  clearTimeout(retryTimer)
-  if (!stopped) retryTimer = setTimeout(connect, ms)
+// Until the relay picks an agent, "Watch" opens the stream of the configured agent path.
+function onWatch(game) {
+  console.info('watch request for agent', game.watch)
+  streamPath.value = get('screen-viewer:path', 'live')
+  view.value = 'player'
 }
 
-async function connect() {
-  clearTimeout(retryTimer)
-  await client?.stop()
-  status.value = 'connecting'
-  client = new WhepClient(whepUrl.value, {
-    onTrack: (stream) => {
-      if (video.value.srcObject !== stream) video.value.srcObject = stream
-    },
-    onState: (s) => {
-      if (s === 'connected') status.value = 'playing'
-      else if (s === 'failed' || s === 'disconnected' || s === 'closed') {
-        status.value = 'lost'
-        scheduleRetry()
-      }
-    },
-  })
-  try {
-    await client.start()
-  } catch (e) {
-    if (e instanceof StreamOfflineError) {
-      status.value = 'offline'
-    } else {
-      status.value = 'error'
-      errorMsg.value = e.message
-    }
-    scheduleRetry(3000)
-  }
-}
-
-function toggleMute() {
-  muted.value = !muted.value
-  video.value.muted = muted.value
-  if (!muted.value) video.value.play().catch(() => {})
-}
-
-async function toggleFullscreen() {
-  const el = stage.value
-  if (document.fullscreenElement || document.webkitFullscreenElement) {
-    ;(document.exitFullscreen || document.webkitExitFullscreen).call(document)
-    return
-  }
-  if (el.requestFullscreen) {
-    await el.requestFullscreen().catch(() => {})
-    screen.orientation?.lock?.('landscape').catch(() => {})
-  } else if (video.value.webkitEnterFullscreen) {
-    video.value.webkitEnterFullscreen() // iOS Safari
-  }
-}
-
-function poke() {
-  showUi.value = true
-  clearTimeout(hideTimer)
-  hideTimer = setTimeout(() => { if (status.value === 'playing') showUi.value = false }, 3000)
-}
-
-function changePath() {
-  const p = prompt('Nom du flux (path MediaMTX)', path.value)
-  if (p && p.trim()) path.value = p.trim()
-}
-
-watch(path, (p) => { safeSet(LS_KEY, p); connect() })
-
-function onVisibility() {
-  // Mobile browsers kill connections in background; reconnect on return.
-  if (document.visibilityState === 'visible' && status.value !== 'playing') connect()
-}
-
-onMounted(() => {
-  document.addEventListener('visibilitychange', onVisibility)
-  connect()
-  poke()
-})
-
-onBeforeUnmount(() => {
-  stopped = true
-  clearTimeout(retryTimer)
-  clearTimeout(hideTimer)
-  document.removeEventListener('visibilitychange', onVisibility)
-  client?.stop()
-})
+onMounted(loadDataDragon)
 </script>
 
 <template>
-  <div ref="stage" class="stage" @click="poke">
-    <video ref="video" autoplay playsinline muted />
-
-    <div v-if="status !== 'playing'" class="overlay">
-      <div class="spinner" v-if="['connecting', 'offline', 'lost'].includes(status)" />
-      <p>{{ label }}</p>
-      <small>{{ whepUrl }}</small>
-    </div>
-
-    <div class="bar" :class="{ hidden: !showUi }">
-      <span class="badge" :class="status">
-        <i /> {{ status === 'playing' ? 'LIVE' : label }}
-      </span>
-      <span class="spacer" />
-      <button @click.stop="changePath" :title="'Flux : ' + path">⚙︎ {{ path }}</button>
-      <button @click.stop="connect" title="Reconnecter">⟳</button>
-      <button @click.stop="toggleMute" :title="muted ? 'Activer le son' : 'Couper le son'">
-        {{ muted ? '🔇' : '🔊' }}
-      </button>
-      <button @click.stop="toggleFullscreen" title="Plein écran">⛶</button>
-    </div>
-  </div>
+  <Search v-if="view === 'search'" @watch="onWatch" />
+  <Player v-else :initial-path="streamPath" @back="view = 'search'" />
 </template>

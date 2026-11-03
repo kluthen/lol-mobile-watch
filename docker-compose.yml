@@ -18,6 +18,16 @@ services:
       MTX_API: "yes"
       MTX_APIADDRESS: "127.0.0.1:9997"
 
+  api:
+    build: ./api
+    container_name: lmw-api
+    restart: unless-stopped
+    env_file: .env            # RIOT_API (see .env.example)
+    environment:
+      LISTEN: ":8091"
+    ports:
+      - "127.0.0.1:8091:8091"
+
   web:
     build: ./web
     container_name: screen-viewer
@@ -25,4 +35,5 @@ services:
     ports:
       - "8090:80"
     depends_on:
+      - api
       - mediamtx
