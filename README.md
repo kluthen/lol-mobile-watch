@@ -1,41 +1,84 @@
-# Screen → mobile (OBS → MediaMTX → Vue/WebRTC)
+# lol-mobile-watch
+
+Regarder depuis un mobile une partie de League of Legends en cours : on choisit un joueur
+(Riot ID), un PC Windows du groupe lance le spectateur et diffuse la partie en WebRTC.
 
 ```
-OBS ──WHIP──▶ MediaMTX :8889 ──WHEP──▶ navigateur mobile (app Vue, :8090)
-              (UDP 8189 pour le média WebRTC)
+ Mobile (Vue)            API relais (à venir)              Agent Windows (PC du groupe)
+ ────────────            ────────────────────              ────────────────────────────
+ Riot ID ──────────▶  Riot API → partie en cours
+ « Regarder » ─────▶  choisit un agent libre ──────────▶  client LoL : lance le spectateur
+                                                          OBS : stream WHIP
+ lecture WHEP ◀──────────── MediaMTX ◀────────────────────────────┘
 ```
 
-## Lancer
+## Composants
+
+| Dossier | Rôle | État |
+|---|---|---|
+| [`docker-compose.yml`](docker-compose.yml) | MediaMTX (WHIP en entrée, WHEP en lecture) + app web | fonctionne en local |
+| [`web/`](web/) | App mobile Vue 3 : lecteur WebRTC (client WHEP minimal) | lecteur seul ; recherche Riot ID à venir |
+| [`agent/`](agent/) | Agent Windows en Go : client LoL (LCU) + OBS, UI et API locales ([README](agent/README.md)) | testé sous Linux avec un faux client LoL ; à valider sur Windows |
+| API relais | Riot API (clé côté serveur), inscription des agents, sessions | à faire |
+| Infra | Terraform (Scaleway) puis Kubernetes pour API, front et MediaMTX | à faire |
+
+## Démarrage local (MediaMTX + lecteur)
 
 ```bash
-docker compose up -d --build        # mediamtx (réseau host) + app web (port 8090)
+docker compose up -d --build        # mediamtx (réseau host) + app web sur :8090
 ```
 
-Dev de l'app : `cd web && npm install && npm run dev` → http://<ip-pc>:5173
+| Port | Usage |
+|---|---|
+| TCP 8889 | MediaMTX WebRTC : `/<path>/whip` (OBS) et `/<path>/whep` (lecteur) |
+| UDP 8189 | média WebRTC (indispensable : sans lui, connexion OK mais écran noir) |
+| TCP 8090 | app web |
+| TCP 9997 | API MediaMTX (localhost uniquement) : `curl -s localhost:9997/v3/paths/list` |
 
-## OBS (Paramètres → Stream)
+Le pare-feu doit laisser passer TCP 8889, TCP 8090 et **UDP 8189**.
+
+Dev de l'app : `cd web && npm install && npm run dev` → `http://<ip-pc>:5173`.
+
+### OBS (Paramètres → Stream)
 
 - Service : **WHIP**
-- Serveur : `http://localhost:8889/live/whip`
+- Serveur : `http://<hôte-mediamtx>:8889/<path>/whip` (ex. `http://localhost:8889/live/whip`)
 - Bearer token : vide
 
-Paramètres → Sortie (mode avancé), pour une latence minimale :
-- Encodeur x264 (ou matériel), débit CBR 3000–6000 kbps
-- Intervalle d'images clés : **1 s**
-- Preset `veryfast`, profil `baseline`/`main`, tune `zerolatency`
+Sortie (mode avancé), pour une latence minimale : CBR 3000–6000 kbps, images clés **1 s**,
+pas de B-frames, profil `baseline`, tune faible latence (x264 `zerolatency` ou NVENC « Low latency »).
 
-Source : *Capture d'écran (PipeWire)* sous Wayland. Puis « Démarrer le streaming ».
+Source pour un test d'écran sous Linux : *Capture d'écran (PipeWire)* (Wayland).
+Sur les PC agents, l'agent pilote OBS lui-même via obs-websocket : voir [`agent/README.md`](agent/README.md).
 
-## Mobile
+### Mobile
 
 Ouvrir `http://<ip-pc>:8090` (même Wi-Fi, ou IP Tailscale).
-Options d'URL : `?path=autre` (nom du flux), `?server=http://hote:8889`.
+Options d'URL : `?path=<flux>` (défaut `live`), `?server=http://hote:8889`.
 La vidéo démarre muette (règle d'autoplay mobile) : bouton 🔇 pour le son.
 
-Vérifier que le flux est publié : `curl -s localhost:9997/v3/paths/list`
+## Agent Windows
 
-## Notes
+```bash
+cd agent && make test windows       # → agent/bin/lmw-agent.exe (compilé depuis Linux)
+```
 
-- Pas d'authentification : n'importe qui sur le réseau peut publier/lire.
-  À restreindre via `authInternalUsers` si exposé au-delà du LAN.
-- Le pare-feu doit laisser passer TCP 8889, TCP 8090 et **UDP 8189**.
+Sur le PC : client League connecté, OBS ≥ 30 avec le serveur WebSocket activé et une scène
+`Spectateur`, puis l'agent lancé **dans la session utilisateur** (pas via SSH).
+UI et API locales sur `http://127.0.0.1:8765`.
+
+## Feuille de route
+
+1. Valider l'agent sur un vrai PC (lancement du spectateur via LCU, stream OBS).
+2. API relais : Riot ID → PUUID → partie en cours (`spectator-v5`), registre des agents
+   (inscription par jeton, WebSocket sortant), attribution d'un agent libre, URL WHEP au mobile.
+3. App mobile : recherche Riot ID, détail de la partie, écran d'attente puis lecteur.
+4. Infra : Terraform sur Scaleway, Kubernetes (API, front, MediaMTX sur un nœud à IP publique,
+   le Load Balancer Scaleway ne gérant pas l'UDP), HTTPS, TURN, auth MediaMTX déléguée à l'API.
+
+## Limites connues
+
+- Pas d'authentification sur MediaMTX : tout le réseau peut publier et lire. À restreindre
+  (`authInternalUsers`, ou auth JWT délivrée par l'API) avant toute exposition hors LAN/Tailscale.
+- Le spectateur Riot a environ 3 min de retard, non réductible.
+- Un PC agent = une partie à la fois ; le compte LoL du PC ne peut pas jouer pendant ce temps.
