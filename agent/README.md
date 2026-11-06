@@ -63,7 +63,21 @@ bin/lmw-agent -config /tmp/lmw.json
 - L'agent aussi (raccourci `shell:startup` ou tâche planifiée « à l'ouverture de session ») :
   lancé via SSH, `taskkill` et la capture OBS ne verraient pas la session graphique.
 
+## Vérifié sur une vraie machine (2026-11-06, client 16.22)
+
+- `POST /lol-gameflow/v1/watch/launch` avec les arguments de `SpectatorArgs` démarre bien le
+  jeu (processus `League of Legends.exe` dans la session utilisateur en ~4 s), mais le jeu
+  quitte après ~130 s : `ReplayDownloader: download disabled due to errors fetching data chunks`
+  puis « chargement des données échoué ». Pourtant `spectator.euw1.lol.pvp.net:8080` répond
+  depuis le PC et depuis le VPS (version, `getGameMetaData`, chunks : HTTP 200) et
+  `spectator-consumer.euw1.lol.pvp.net:80` ne répond pas. Piste : lancer un visionnage depuis
+  l'interface du client et recopier la ligne de commande du jeu (`Logs\GameLogs\*\*_r3dlog.txt`,
+  ligne `Command Line:`). `gameflow-phase` reste `None` pendant le visionnage.
+- `POST /lol-spectator/v1/spectate/launch` (puuid seul) refuse : « spectator key is missing ».
+  La clé de chiffrement de spectator-v5 reste donc nécessaire.
+- `POST /lol-spectator/v3/buddy/spectate` (disponibilité) : le serveur Riot répond 410 Gone.
+- `GET /lol-summoner/v1/alias/lookup?gameName=&tagLine=` fonctionne (puuid au format client).
+
 ## À vérifier sur une vraie machine
 
-- `POST /lol-gameflow/v1/watch/launch` et le format des arguments.
 - Comportement d'OBS quand le stream démarre avant que la fenêtre du jeu existe.
