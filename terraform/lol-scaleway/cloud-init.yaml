@@ -1,0 +1,10 @@
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - docker.io
+  - docker-compose-v2
+runcmd:
+  - systemctl enable --now docker
+  - mkdir -p /opt/lol
+  - chmod 0755 /opt/lol
