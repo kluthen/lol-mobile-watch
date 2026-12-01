@@ -78,6 +78,25 @@ bin/lmw-agent -config /tmp/lmw.json
 - `POST /lol-spectator/v3/buddy/spectate` (disponibilité) : le serveur Riot répond 410 Gone.
 - `GET /lol-summoner/v1/alias/lookup?gameName=&tagLine=` fonctionne (puuid au format client).
 
+## Nouvel essai (2026-12-01, client 16.23)
+
+- Même échec : partie Challenger EUW en cours depuis ~4 min, le jeu démarre puis
+  `ReplayDownloader: download disabled due to errors fetching data chunks` à ~109 s, puis la
+  boîte « Chargement des données spectateur impossible ». Le processus reste vivant tant qu'on
+  ne clique pas OK : le statut « streaming » de l'agent ne garantit donc pas une image valide.
+- Nouvelle piste : le r3dlog répète `LCURemotingClient: Unable to connect to app process` du
+  début à la fin. Le jeu lancé par `watch/launch` ne parvient pas à joindre le client.
+- La chaîne vidéo fonctionne de bout en bout : OBS → WHIP → MediaMTX du VPS (chemin
+  `bastienbureau`, H264 + Opus) → https://lol.upsilon-hub.com/?path=bastienbureau.
+- Exploitation à distance par SSH : lancer les programmes graphiques via des tâches planifiées
+  en ouverture de session « Interactive » (tâches `lmw-agent`, `lmw-obs`, `lmw-league`). Sous
+  Windows 11 avec Windows Terminal par défaut, un programme console lancé ainsi meurt
+  (0xC000013A) : passer par `conhost.exe --headless` ou `Start-Process -WindowStyle Hidden`.
+- OBS après un arrêt brutal (reboot, kill) reste bloqué sur « Détection d'un crash d'OBS
+  Studio », WebSocket non chargé, malgré `--disable-shutdown-check`. Effacer
+  `%APPDATA%\obs-studio\.sentinel\run_*` avant de le lancer quand il ne tourne pas.
+- VAN 57 après réinstallation de Vanguard : redémarrer Windows.
+
 ## À vérifier sur une vraie machine
 
 - Comportement d'OBS quand le stream démarre avant que la fenêtre du jeu existe.
