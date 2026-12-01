@@ -1,3 +1,5 @@
+#cloud-config
+# API VM: Docker only. The application (Caddy + API) is deployed separately, with its secrets.
 package_update: true
 packages:
   - ca-certificates

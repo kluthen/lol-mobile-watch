@@ -1,0 +1,19 @@
+#cloud-config
+# MediaMTX VM: Docker, plus larger UDP buffers for WebRTC media.
+# The application (Caddy + MediaMTX) is deployed separately, with its secrets.
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - docker.io
+  - docker-compose-v2
+write_files:
+  - path: /etc/sysctl.d/90-webrtc.conf
+    content: |
+      net.core.rmem_max = 7500000
+      net.core.wmem_max = 7500000
+runcmd:
+  - sysctl --system
+  - systemctl enable --now docker
+  - mkdir -p /opt/lol
+  - chmod 0755 /opt/lol

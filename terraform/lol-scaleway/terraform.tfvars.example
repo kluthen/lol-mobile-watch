@@ -1,9 +1,20 @@
-team_id             = "equipe-x"
-region              = "fr-par"
-zone                = "fr-par-1"
-admin_cidr          = "203.0.113.10/32"
-ssh_public_key_path = "C:/Users/<utilisateur>/.ssh/id_ed25519.pub"
+team_id = "equipe-x"
+region  = "fr-par"
+zone    = "fr-par-1"
+
+# Each admin's public IP, /32. Never 0.0.0.0/0.
+admin_cidrs = ["203.0.113.10/32"]
+
+# One public key per person (content of ~/.ssh/id_ed25519.pub). Private keys stay with their owner.
+ssh_public_keys = {
+  bastien = "ssh-ed25519 AAAA... bastien"
+  clement = "ssh-ed25519 AAAA... clement"
+}
+
+# DNS zone hosted in Scaleway Domains & DNS; leave empty to create the records by hand elsewhere.
+# dns_zone = "lol.example.com"
 
 # Optional overrides
-# instance_type       = "DEV1-M"
+# api_instance_type   = "DEV1-S"
+# mtx_instance_type   = "DEV1-M"
 # root_volume_size_gb = 20
