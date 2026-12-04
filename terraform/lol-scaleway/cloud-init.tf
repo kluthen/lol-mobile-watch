@@ -3,11 +3,12 @@
 # nothing: our images (lmw-api, lmw-web) never go through a registry (our accounts cannot create
 # the IAM key a VM would pull with); deploy/scaleway/send-images.sh builds them, streams them over
 # SSH and runs `docker compose up -d`. Docker restarts the containers after a reboot.
-# Changing anything here (the Riot key, an SSH key, a deploy file) re-creates the VM; the reserved
-# IP, hence DNS, stays. A new image version does not.
+# Changing anything here (an SSH key, a deploy file) re-creates the VM; the reserved IP, hence DNS,
+# stays. A new image version does not, nor a new Riot key: deploy/scaleway/send-riot-key.sh adds
+# RIOT_API to /opt/lol/.env over SSH.
 #
-# Secrets in user_data (Riot key, MediaMTX publish password) also
-# live in the Terraform state (local, gitignored) and in the VM's metadata. Scaleway serves
+# The secret in user_data (MediaMTX publish password) also
+# lives in the Terraform state (local, gitignored) and in the VM's metadata. Scaleway serves
 # user_data only to privileged source ports, which Docker lets containers use: an iptables rule
 # drops container traffic to the metadata service (until the next reboot).
 
@@ -20,9 +21,9 @@ locals {
   deploy_dir = "${path.module}/../../deploy/scaleway"
 
   dotenv = {
-    SITE_ADDRESS     = var.site_domain
-    PUBLIC_IP        = scaleway_instance_ip.public.address
-    RIOT_API         = var.riot_api_key
+    SITE_ADDRESS = var.site_domain
+    PUBLIC_IP    = scaleway_instance_ip.public.address
+
     MTX_PUBLISH_PASS = random_password.mtx_publish.result
   }
 

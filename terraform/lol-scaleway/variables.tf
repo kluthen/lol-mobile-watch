@@ -75,9 +75,3 @@ variable "site_domain" {
   description = "Public name of the site (e.g. \"lol.upsilon-hub.com\"). Its A record must point to public_ip: Caddy gets the certificate through it."
 }
 
-
-variable "riot_api_key" {
-  type        = string
-  description = "Riot API key. ./tf.sh passes it from RIOT_API in the repo's .env. Changing it re-creates the VM."
-  sensitive   = true
-}

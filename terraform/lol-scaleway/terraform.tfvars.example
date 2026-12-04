@@ -14,7 +14,7 @@ ssh_public_keys = {
 # Public name of the site: its A record must point to the public_ip output (Caddy's certificate).
 site_domain = "lol.example.com"
 
-# riot_api_key: never here. ./tf.sh passes RIOT_API from the repo's .env.
+# The Riot key is not a Terraform variable: deploy/scaleway/send-riot-key.sh sends it to the VM.
 
 # DNS zone hosted in Scaleway Domains & DNS; leave empty to create the records by hand elsewhere.
 # dns_zone = "example.com"   # with dns_name = "lol" (default): lol.example.com

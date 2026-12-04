@@ -27,13 +27,16 @@ l'organisation de l'école) n'ont aucun droit IAM. Après l'`apply`,
 [`deploy/scaleway/send-images.sh`](../../deploy/scaleway/send-images.sh)
 construit `lmw-api` et `lmw-web` en local, les envoie par SSH et démarre la
 stack ; c'est aussi lui qui déploie chaque nouvelle version.
-Toute modification de cloud-init (clé Riot, clé SSH, fichier de déploiement)
-recrée la VM, car cloud-init ne s'exécute qu'au premier démarrage ; l'IP
-réservée, donc le DNS, ne change pas. Exploitation :
+La clé Riot ne passe pas par Terraform :
+[`deploy/scaleway/send-riot-key.sh`](../../deploy/scaleway/send-riot-key.sh)
+l'écrit sur la VM par SSH (avant `send-images.sh`, puis à chaque nouvelle clé).
+Toute modification de cloud-init (clé SSH, fichier de déploiement) recrée la
+VM, car cloud-init ne s'exécute qu'au premier démarrage ; l'IP réservée, donc
+le DNS, ne change pas. Exploitation :
 [`deploy/scaleway/README.md`](../../deploy/scaleway/README.md).
 
-Les secrets (clé Riot, mot de passe de publication MediaMTX) passent par
-cloud-init : ils sont dans l'état Terraform et dans les
+Le mot de passe de publication MediaMTX passe par cloud-init : il est dans
+l'état Terraform et dans les
 métadonnées de la VM. Scaleway ne sert `user_data` qu'aux ports source
 privilégiés, et une règle iptables posée par cloud-init interdit aux conteneurs
 de joindre le service de métadonnées (jusqu'au prochain redémarrage).
@@ -58,8 +61,7 @@ configuration utilisée ici.
 ## Utilisation
 
 Depuis ce dossier. `tf.sh` lance `terraform` après avoir chargé le `.env` du
-dépôt (`SCW_*`, et `RIOT_API` en `TF_VAR_riot_api_key`), sans jamais poser de
-question (`TF_INPUT=0`) :
+dépôt (`SCW_*`), sans jamais poser de question (`TF_INPUT=0`) :
 
 ```bash
 cp terraform.tfvars.example terraform.tfvars
@@ -72,7 +74,7 @@ terraform fmt -check
 ```
 
 Sous PowerShell, sans `tf.sh` : définir `SCW_ACCESS_KEY`, `SCW_SECRET_KEY`,
-`SCW_DEFAULT_PROJECT_ID` et `$env:TF_VAR_riot_api_key`, puis
+`SCW_DEFAULT_PROJECT_ID`, puis
 `terraform plan -input=false -out=tfplan`.
 
 Les sorties affichent l'adresse IP publique et les URL de service. Après le

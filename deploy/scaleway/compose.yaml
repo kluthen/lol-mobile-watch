@@ -1,6 +1,6 @@
 # lol-mobile-watch on the Scaleway VM, written to /opt/lol by cloud-init
 # (terraform/lol-scaleway/cloud-init.tf) with mediamtx.yml and .env (mode 600):
-#   SITE_ADDRESS, PUBLIC_IP, RIOT_API, MTX_PUBLISH_PASS
+#   SITE_ADDRESS, PUBLIC_IP, MTX_PUBLISH_PASS; RIOT_API is added by deploy/scaleway/send-riot-key.sh
 # lmw-web and lmw-api are not in any registry: deploy/scaleway/send-images.sh loads them over SSH
 # under the tag `live` (and their git sha), then runs `docker compose up -d`.
 # Each secret reaches only the service that names it. The Caddyfile is inline (configs:), so `$`
@@ -41,7 +41,7 @@ services:
     restart: unless-stopped
     environment:
       LISTEN: ":8091"
-      RIOT_API: ${RIOT_API:?set RIOT_API in .env}
+      RIOT_API: ${RIOT_API:?run deploy/scaleway/send-riot-key.sh}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
