@@ -22,7 +22,7 @@ variable "zone" {
 
 variable "admin_cidrs" {
   type        = list(string)
-  description = "CIDRs allowed to reach SSH (port 22) on both VMs: each admin's public IP with /32."
+  description = "CIDRs allowed to reach SSH (port 22) on the VM: each admin's public IP with /32."
 
   validation {
     condition     = length(var.admin_cidrs) > 0 && alltrue([for c in var.admin_cidrs : can(cidrhost(c, 0)) && c != "0.0.0.0/0"])
@@ -40,15 +40,9 @@ variable "ssh_public_keys" {
   }
 }
 
-variable "api_instance_type" {
+variable "instance_type" {
   type        = string
-  description = "Instance type of the API VM."
-  default     = "DEV1-S"
-}
-
-variable "mtx_instance_type" {
-  type        = string
-  description = "Instance type of the MediaMTX VM (WebRTC relay: bandwidth and CPU matter more)."
+  description = "Instance type of the VM (API + MediaMTX + Caddy; WebRTC relay needs bandwidth and CPU)."
   default     = "DEV1-M"
 }
 
@@ -69,14 +63,30 @@ variable "dns_zone" {
   default     = ""
 }
 
-variable "dns_api_name" {
+variable "dns_name" {
   type        = string
-  description = "Record name of the API inside dns_zone."
-  default     = "api"
+  description = "Record name of the VM inside dns_zone."
+  default     = "lol"
 }
 
-variable "dns_mtx_name" {
+variable "registry_namespace" {
   type        = string
-  description = "Record name of MediaMTX inside dns_zone."
-  default     = "mtx"
+  description = "Name of the existing Scaleway container registry namespace (not created here)."
+  default     = "lol-watch-bastien-gabien-clement"
+}
+
+variable "site_domain" {
+  type        = string
+  description = "Public name of the site (e.g. \"lol.upsilon-hub.com\"). Its A record must point to public_ip: Caddy gets the certificate through it."
+}
+
+variable "image_tag" {
+  type        = string
+  description = "Tag of lmw-api and lmw-web in the registry (git short sha, pushed beforehand). Changing it re-creates the VM."
+}
+
+variable "riot_api_key" {
+  type        = string
+  description = "Riot API key. Pass it from the environment: export TF_VAR_riot_api_key=\"$RIOT_API\". Changing it re-creates the VM."
+  sensitive   = true
 }

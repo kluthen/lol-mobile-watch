@@ -1,24 +1,42 @@
 # Infrastructure Scaleway
 
-Cette configuration crée deux VM Scaleway, chacune directement sur Internet par
-sa propre IP publique réservée :
+Cette configuration crée une seule VM Scaleway (DEV1-M), directement sur
+Internet par son IP publique réservée. Tout y tourne en Docker Compose :
 
-- `api` : API relais derrière Caddy (HTTPS) ;
-- `mtx` : MediaMTX derrière Caddy (signalling WHIP/WHEP en HTTPS) et médias
-  WebRTC sur 8189 UDP/TCP ;
-- un groupe de sécurité par VM, SSH limité à `admin_cidrs` ;
+- `caddy` : HTTPS sur 443 (application web, `/api/*` → `api`,
+  `/mtx/*` → `mediamtx`), certificat ACME via le port 80 ;
+- `api` : API relais (application mobile, web, agents Windows) ;
+- `mediamtx` : publication WHIP (agents, jeton Bearer) et lecture WHEP
+  (mobiles) derrière Caddy, médias WebRTC directement sur 8189 UDP/TCP.
+
+Terraform crée aussi :
+
+- un groupe de sécurité, SSH limité à `admin_cidrs` ;
 - une clé SSH publique par personne (`ssh_public_keys`) ;
-- en option, les enregistrements DNS `api.<zone>` et `mtx.<zone>` si la zone
-  est hébergée chez Scaleway Domains & DNS (`dns_zone`) ;
-- Docker et Docker Compose installés par cloud-init (`cloud-init-<rôle>.yaml`).
+- un registre de conteneurs privé (`registry.tf`) pour les images `lmw-api` et
+  `lmw-web` ;
+- en option, l'enregistrement DNS `<dns_name>.<dns_zone>` si la zone est
+  hébergée chez Scaleway Domains & DNS (`dns_zone`) ;
+- tout le reste par cloud-init au premier démarrage (`cloud-init.tf`) : Docker,
+  les fichiers de [`deploy/scaleway/`](../../deploy/scaleway/), les secrets et
+  le démarrage de la stack (`lmw.service`).
 
-Les deux VM ne se parlent pas : pas de réseau privé pour l'instant. Il viendra
-avec la base managée (API + base sur un `scaleway_vpc_private_network`).
+Pas de réseau privé pour l'instant. Il viendra avec la base managée (API + base
+sur un `scaleway_vpc_private_network`).
 
-Le bootstrap prépare les machines, mais ne déploie pas l'application ni ses
-secrets (cloud-init est lisible dans les métadonnées et dans l'état Terraform).
-Le déploiement actuel cible le VPS existant :
-[`deploy/vps/deploy.sh`](../../deploy/vps/deploy.sh).
+`terraform apply` est le déploiement : aucun déploiement depuis un poste
+d'admin. Les images doivent être poussées avant
+([`deploy/scaleway/push-images.sh`](../../deploy/scaleway/push-images.sh)).
+Toute modification de cloud-init (tag d'image, clé Riot, fichier de déploiement)
+recrée la VM, car cloud-init ne s'exécute qu'au premier démarrage ; l'IP
+réservée, donc le DNS, ne change pas. Exploitation :
+[`deploy/scaleway/README.md`](../../deploy/scaleway/README.md).
+
+Les secrets (clé Riot, mot de passe de publication MediaMTX, clé de lecture du
+registre) passent par cloud-init : ils sont dans l'état Terraform et dans les
+métadonnées de la VM. Scaleway ne sert `user_data` qu'aux ports source
+privilégiés, et `lmw.service` interdit aux conteneurs de joindre le service de
+métadonnées.
 
 ## Pré-requis
 
@@ -45,7 +63,8 @@ Copy-Item terraform.tfvars.example terraform.tfvars
 terraform init
 terraform fmt -check
 terraform validate
-terraform plan -out=tfplan
+$env:TF_VAR_riot_api_key = "<clé Riot>"   # bash : export TF_VAR_riot_api_key="$RIOT_API"
+terraform plan -input=false -out=tfplan
 terraform apply tfplan
 ```
 
@@ -66,18 +85,17 @@ terraform destroy
 
 ## Réseau ouvert
 
-| VM | Port | Protocole | Usage | Accès |
-| --- | --- | --- | --- | --- |
-| api, mtx | 22 | TCP | SSH | `admin_cidrs` uniquement |
-| api, mtx | 80 | TCP | ACME (certificat) et redirection HTTPS | public |
-| api | 443 | TCP | API (mobile, web, agents) | public |
-| mtx | 443 | TCP | WHIP (agents, jeton Bearer) et WHEP (mobiles) | public |
-| mtx | 8189 | UDP/TCP | médias WebRTC et fallback TCP | public |
+| Port | Protocole | Usage | Accès |
+| --- | --- | --- | --- |
+| 22 | TCP | SSH | `admin_cidrs` uniquement |
+| 80 | TCP | ACME (certificat) et redirection HTTPS | public |
+| 443 | TCP | web, API (mobile, web, agents), WHIP (jeton Bearer), WHEP | public |
+| 8189 | UDP/TCP | médias WebRTC et fallback TCP | public |
 
 Les ports internes (`8091` de l'API, `8889` de MediaMTX) ne sont pas ouverts :
 Caddy les joint par le réseau Docker. La publication WHIP n'est plus filtrée par
 le tailnet : seul le jeton `agent:<mot de passe>` la protège.
-`mediamtx.yml` doit annoncer l'IP de sortie `mtx_public_ip` dans
+`mediamtx.yml` doit annoncer l'IP de sortie `public_ip` dans
 `webrtcAdditionalHosts`.
 
 ## Points d'attention
@@ -86,7 +104,7 @@ le tailnet : seul le jeton `agent:<mot de passe>` la protège.
   est ignoré par Git. Ne jamais y stocker de clé Riot ou de secret applicatif.
 - L'état Terraform (`*.tfstate`) est également ignoré. Pour un usage d'équipe,
   configurer un backend distant verrouillé avant le premier `apply`.
-- Les fichiers `cloud-init-*.yaml` installent Docker depuis les paquets Ubuntu,
-  sans exécuter de script distant ; celui de `mtx` agrandit aussi les tampons UDP.
-- HTTPS exige un nom de domaine pointant vers chaque IP (Caddy obtient le
+- cloud-init installe Docker depuis les paquets Ubuntu, sans exécuter de
+  script distant, et agrandit les tampons UDP pour WebRTC.
+- HTTPS exige un nom de domaine pointant vers l'IP (Caddy obtient le
   certificat via le port 80).

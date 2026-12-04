@@ -1,0 +1,63 @@
+# lol-mobile-watch on the Scaleway VM (/opt/lol). Written there by deploy/scaleway/deploy.sh.
+# Variables in /opt/lol/.env (no secret): REGISTRY, TAG, SITE_ADDRESS, PUBLIC_IP.
+# Secrets, one file per container, mode 600: api.env (RIOT_API), mediamtx.env (publish password).
+name: lmw
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"           # ACME challenge, redirect to HTTPS
+      - "443:443"         # everything: web app, /api, /mtx
+      - "443:443/udp"     # HTTP/3
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data  # certificates: keep across deploys (Let's Encrypt rate limits)
+      - caddy_config:/config
+    depends_on: [web, mediamtx]
+
+  web:
+    image: ${REGISTRY:?}/lmw-web:${TAG:?}
+    restart: unless-stopped
+    # nginx serves the Vue app and proxies /api/ to api:8091 (web/nginx.conf).
+    volumes:
+      - ./config.json:/usr/share/nginx/html/config.json:ro
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run, /tmp]
+    mem_limit: 64m
+    depends_on: [api]
+
+  api:
+    image: ${REGISTRY:?}/lmw-api:${TAG:?}
+    restart: unless-stopped
+    env_file: api.env     # RIOT_API
+    environment:
+      LISTEN: ":8091"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.21.3
+    restart: unless-stopped
+    env_file: mediamtx.env  # MTX_AUTHINTERNALUSERS_0_PASS (agents' publish password)
+    environment:
+      MTX_WEBRTCADDITIONALHOSTS: ${PUBLIC_IP:?set PUBLIC_IP in .env}
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+    ports:
+      - "8189:8189/udp"   # WebRTC media
+      - "8189:8189/tcp"   # WebRTC media, TCP fallback
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+
+volumes:
+  caddy_data:
+  caddy_config:

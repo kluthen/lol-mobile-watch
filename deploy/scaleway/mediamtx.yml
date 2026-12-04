@@ -1,0 +1,42 @@
+# MediaMTX for lol-mobile-watch on the Scaleway VM. WebRTC only.
+# Signalling goes through Caddy: https://<site>/mtx/<path>/whip (publish), /whep (read).
+# Media goes straight to the published port 8189 (UDP, TCP fallback) on the VM's public IP.
+logLevel: info
+
+rtsp: no
+rtmp: no
+hls: no
+srt: no
+moq: no
+api: no
+metrics: no
+playback: no
+
+webrtc: yes
+webrtcAddress: :8889            # reached by caddy over the compose network only
+webrtcAllowOrigins: ["*"]
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+# Container addresses are useless to clients: advertise only the VM's public IP
+# (MTX_WEBRTCADDITIONALHOSTS, set from PUBLIC_IP in compose.yaml).
+webrtcIPsFromInterfaces: no
+webrtcAdditionalHosts: []
+
+# Publishing needs the token: OBS "Bearer Token" = agent:<password>
+# (MTX_AUTHINTERNALUSERS_0_PASS in mediamtx.env). Unlike the old VPS there is no tailnet
+# filter: the token is the only protection. Reading is open for now.
+authMethod: internal
+authInternalUsers:
+  - user: agent
+    pass: change-me-in-env      # overridden from mediamtx.env; deploy.sh generates it once
+    ips: []
+    permissions:
+      - action: publish
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: read
+
+paths:
+  all_others:

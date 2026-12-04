@@ -1,0 +1,20 @@
+# lol-mobile-watch on the Scaleway VM. SITE_ADDRESS comes from /opt/lol/.env: a domain whose A
+# record points to the VM (Caddy then gets a Let's Encrypt certificate through port 80).
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# MediaMTX: WHIP publish (agents, Bearer agent:<password>) and WHEP read (mobiles).
+	# The prefix is stripped on the way in and put back on the session URL (Location) on the
+	# way out, so DELETE/PATCH on the session still reach MediaMTX.
+	handle_path /mtx/* {
+		reverse_proxy mediamtx:8889 {
+			header_down Location "^/" "/mtx/"
+		}
+	}
+
+	# Everything else: the web container (Vue app; its nginx forwards /api/ to api:8091).
+	handle {
+		header /config.json Cache-Control "no-store"
+		reverse_proxy web:80
+	}
+}
