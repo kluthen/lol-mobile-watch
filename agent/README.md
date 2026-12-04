@@ -116,6 +116,22 @@ bin/lmw-agent -config /tmp/lmw.json
   processus a disparu passé 30 s, il coupe le stream, ferme le jeu (et sa boîte d'erreur) et
   passe la session en erreur ; l'API relais la termine et l'app affiche l'échec.
 
+## Caméra : suivre un joueur (Replay API, essai du 2026-12-04)
+
+- `EnableReplayApi=1` dans `Config\game.cfg` (section `[General]`, lu au lancement du jeu) ouvre
+  `https://127.0.0.1:2999` (certificat auto-signé) **aussi en spectateur live**, dès le
+  chargement de la partie. Sauvegarde du fichier d'origine : `game.cfg.bak-20261204-replayapi`.
+- `GET /liveclientdata/playerlist` : les 10 joueurs (`team` ORDER/CHAOS, `championName`,
+  `riotId`, `summonerName`). Joueur au nom masqué : `riotId` = `#`, `summonerName` = le nom du
+  champion.
+- `POST /replay/render` `{"selectionName": "<nom>", "cameraAttached": true}` : la caméra suit
+  ce joueur (panneau du bas à gauche + position de caméra qui le suit). `<nom>` = `summonerName`
+  **sans le `#tag`** (`SSO Axel`, ou `Nidalee` pour un nom masqué). Le nom complet avec tag et
+  le nom de champion d'un joueur au nom visible sont acceptés (200) mais ne sélectionnent rien :
+  relire `GET /replay/render` → `selectionName` pour vérifier.
+- Même essai : jeu tué volontairement → l'agent a coupé le stream et passé la session en
+  erreur en 3 s, l'API a envoyé `stop`, agent de nouveau prêt.
+
 ## À vérifier sur une vraie machine
 
 - Comportement d'OBS quand le stream démarre avant que la fenêtre du jeu existe.
