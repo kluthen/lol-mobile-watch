@@ -64,6 +64,10 @@ In each Windows agent's `config.json`:
 "Regarder" in the app then asks the API, which hands the game to a ready agent (or joins the
 stream of that game already running); the stream path is `<platform>-<gameId>`. Nobody asking
 for the session for 60 s stops it. `GET /api/agents` shows how many agents are online and ready.
+The camera starts on the searched player; `POST /api/sessions/{id}/follow`
+`{"riot_id", "champion"}` (the row of champions over the player) moves it, for everyone watching
+that game: the last request wins. The session shows `follow` (asked) and `following` (what the
+game took).
 
 ## Operate
 

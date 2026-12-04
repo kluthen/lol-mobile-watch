@@ -2,8 +2,8 @@
 // mobile app. The agent only goes out (it sits behind a home router):
 //
 //   - POST <url>/api/agent/status every few seconds, and right after a command: agent.Status()
-//   - GET  <url>/api/agent/commands, long-polled: a closed set of commands, watch and stop,
-//     mapped onto Agent.Watch and Agent.Stop.
+//   - GET  <url>/api/agent/commands, long-polled: a closed set of commands, watch, follow and
+//     stop, mapped onto Agent.Watch, Agent.Follow and Agent.Stop.
 //
 // Both carry X-Agent-ID and Authorization: Bearer <token>. The relay chooses the stream path.
 package central
@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/kluthen/lol-mobile-watch/agent/internal/agent"
+	"github.com/kluthen/lol-mobile-watch/agent/internal/replay"
 )
 
 type Config struct {
@@ -37,15 +38,17 @@ type Config struct {
 type Agent interface {
 	Status() agent.Status
 	Watch(ctx context.Context, r agent.WatchRequest) (*agent.Session, error)
+	Follow(ctx context.Context, t replay.Target) error
 	Stop(ctx context.Context) error
 }
 
 // Command mirrors the relay's command.
 type Command struct {
-	Type       string              `json:"type"` // watch | stop
+	Type       string              `json:"type"` // watch | follow | stop
 	SessionID  string              `json:"session_id"`
 	Watch      *agent.WatchRequest `json:"watch,omitempty"`
-	StreamPath string              `json:"stream_path,omitempty"` // stop: only this session
+	Follow     *replay.Target      `json:"follow,omitempty"`
+	StreamPath string              `json:"stream_path,omitempty"` // follow, stop: only this session
 }
 
 // Run reports status and runs commands until ctx is done. Without a URL it only logs.
@@ -142,6 +145,15 @@ func (c *client) handle(ctx context.Context, cmd Command) {
 			}
 			c.reportNow()
 		}()
+		c.reportNow()
+	case "follow":
+		st := c.a.Status()
+		if cmd.Follow == nil || st.Session == nil || st.Session.StreamPath != cmd.StreamPath {
+			return
+		}
+		if err := c.a.Follow(ctx, *cmd.Follow); err != nil {
+			c.log.Warn("suivi demandé par le service central", "session", cmd.SessionID, "err", err)
+		}
 		c.reportNow()
 	case "stop":
 		st := c.a.Status()

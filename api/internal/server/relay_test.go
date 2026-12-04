@@ -82,3 +82,27 @@ func TestWatchOverHTTP(t *testing.T) {
 		t.Fatalf("unknown session: %d", w.Code)
 	}
 }
+
+func TestFollowOverHTTP(t *testing.T) {
+	h := relayServer("s3cret")
+	agent := map[string]string{"Authorization": "Bearer s3cret", "X-Agent-ID": "pc1"}
+	do(h, "POST", "/api/agent/status", `{"enabled":true,"ready":true,"session":null}`, agent)
+	w := do(h, "POST", "/api/watch", `{"platform":"EUW1","game_id":42,"encryption_key":"abcdEFGH1234","follow":{"riot_id":"Faker#KR1","champion":"Azir"}}`, nil)
+	var s relay.Session
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &s) != nil || s.Follow == nil || s.Follow.RiotID != "Faker#KR1" {
+		t.Fatalf("watch: %d %s", w.Code, w.Body)
+	}
+	for body, want := range map[string]int{
+		`{"riot_id":"Caps#EUW","champion":"Ahri"}`: 200,
+		`{}`:                    400,
+		`{"champion":"Kai'Sa"}`: 400,
+		`not json`:              400,
+	} {
+		if w := do(h, "POST", "/api/sessions/"+s.ID+"/follow", body, nil); w.Code != want {
+			t.Errorf("%s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	if w := do(h, "POST", "/api/sessions/nope/follow", `{"riot_id":"Caps#EUW"}`, nil); w.Code != 404 {
+		t.Errorf("unknown session: %d", w.Code)
+	}
+}

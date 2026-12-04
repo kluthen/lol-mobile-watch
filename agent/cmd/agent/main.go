@@ -23,6 +23,7 @@ import (
 	"github.com/kluthen/lol-mobile-watch/agent/internal/lcu"
 	"github.com/kluthen/lol-mobile-watch/agent/internal/obs"
 	"github.com/kluthen/lol-mobile-watch/agent/internal/proc"
+	"github.com/kluthen/lol-mobile-watch/agent/internal/replay"
 	"github.com/kluthen/lol-mobile-watch/agent/internal/web"
 )
 
@@ -62,9 +63,11 @@ func run(cfgPath string, log *slog.Logger) error {
 	// Watch the spectator game itself (Windows only: on Linux there is no game to watch).
 	var gameFailure func(time.Time) string
 	var gameRunning func() bool
+	var prepare func() error
 	if runtime.GOOS == "windows" {
 		gameFailure = func(since time.Time) string { return gamelog.Failure(lol.Dir, since) }
 		gameRunning = proc.GameRunning
+		prepare = func() error { return replay.Enable(lol.Dir) } // camera control at next launch
 	}
 
 	a := agent.New(lol, o, state.Enabled, agent.Options{
@@ -77,6 +80,8 @@ func run(cfgPath string, log *slog.Logger) error {
 		KillGame:          proc.KillGame,
 		GameFailure:       gameFailure,
 		GameRunning:       gameRunning,
+		Camera:            replay.New(),
+		PrepareLaunch:     prepare,
 		SaveEnabled: func(on bool) error {
 			return config.SaveState(cfg.Path(), config.State{Enabled: on})
 		},

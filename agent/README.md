@@ -129,6 +129,11 @@ bin/lmw-agent -config /tmp/lmw.json
   **sans le `#tag`** (`SSO Axel`, ou `Nidalee` pour un nom masqué). Le nom complet avec tag et
   le nom de champion d'un joueur au nom visible sont acceptés (200) mais ne sélectionnent rien :
   relire `GET /replay/render` → `selectionName` pour vérifier.
+- Utilisé depuis : avant chaque lancement l'agent met `EnableReplayApi=1` dans `game.cfg`, puis
+  applique le joueur demandé (dans `watch`, ou la commande `follow` du service central) dès que
+  la partie tourne, en retrouvant le joueur par Riot ID puis par champion (clé Data Dragon,
+  comparée à `rawChampionName`) ; la session indique `following` (sélection prise) ou
+  `follow_error`.
 - Même essai : jeu tué volontairement → l'agent a coupé le stream et passé la session en
   erreur en 3 s, l'API a envoyé `stop`, agent de nouveau prêt.
 

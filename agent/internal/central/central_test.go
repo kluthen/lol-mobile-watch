@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kluthen/lol-mobile-watch/agent/internal/agent"
+	"github.com/kluthen/lol-mobile-watch/agent/internal/replay"
 )
 
 type fakeAgent struct {
@@ -19,6 +20,14 @@ type fakeAgent struct {
 	session *agent.Session
 	watched []agent.WatchRequest
 	stops   int
+	follows []replay.Target
+}
+
+func (f *fakeAgent) Follow(_ context.Context, t replay.Target) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.follows = append(f.follows, t)
+	return nil
 }
 
 func (f *fakeAgent) Status() agent.Status {
@@ -129,7 +138,9 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func TestCommands(t *testing.T) {
 	relay := &fakeRelay{cmds: []string{
 		`{"type":"watch","session_id":"s1","watch":{"platform":"EUW1","game_id":42,"encryption_key":"abcdEFGH1234","stream_path":"euw1-42"}}`,
-		`{"type":"stop","session_id":"other","stream_path":"euw1-99"}`, // not ours: ignored
+		`{"type":"stop","session_id":"other","stream_path":"euw1-99"}`,                              // not ours: ignored
+		`{"type":"follow","session_id":"other","stream_path":"euw1-99","follow":{"riot_id":"X#1"}}`, // not ours
+		`{"type":"follow","session_id":"s1","stream_path":"euw1-42","follow":{"riot_id":"Caps#EUW","champion":"Ahri"}}`,
 		`{"type":"bogus"}`,
 	}}
 	srv := httptest.NewServer(relay.handler(t))
@@ -151,6 +162,12 @@ func TestCommands(t *testing.T) {
 	time.Sleep(100 * time.Millisecond) // the stray stop and the bogus command went through
 	if _, stops := fa.snapshot(); stops != 0 {
 		t.Fatalf("stop for another path was applied")
+	}
+	fa.mu.Lock()
+	follows := fa.follows
+	fa.mu.Unlock()
+	if len(follows) != 1 || follows[0] != (replay.Target{RiotID: "Caps#EUW", Champion: "Ahri"}) {
+		t.Fatalf("follows %+v", follows)
 	}
 
 	relay.mu.Lock()

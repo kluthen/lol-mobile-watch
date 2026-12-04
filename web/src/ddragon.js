@@ -45,6 +45,11 @@ export function championName(id) {
   return champions.value[String(id)]?.name || `Champion ${id}`
 }
 
+// Data Dragon champion id ("MonkeyKing" for Wukong): how the game names it internally.
+export function championKey(id) {
+  return champions.value[String(id)]?.id || ''
+}
+
 export function championIcon(id) {
   const c = champions.value[String(id)]
   return c && ddVersion.value ? `${CDN}/cdn/${ddVersion.value}/img/champion/${c.id}.png` : ''

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
-import { championName, championIcon, queueName } from '../ddragon.js'
-import { startWatch } from '../api.js'
+import { championName, championIcon, championKey, queueName } from '../ddragon.js'
+import { startWatch, followTarget } from '../api.js'
 
 const props = defineProps({
   game: { type: Object, required: true },
@@ -32,14 +32,18 @@ const teams = computed(() => {
   ]
 })
 
-// "Watch": the relay picks a Windows agent (or joins the stream of this game already running).
+// "Watch": the relay picks a Windows agent (or joins the stream of this game already running),
+// with the camera on the searched player.
 const starting = ref(false)
 const watchError = ref('')
 async function watchGame() {
   watchError.value = ''
   starting.value = true
+  const me = props.game.participants.find((p) => p.puuid && p.puuid === props.highlight)
+  const req = { ...props.game.watch }
+  if (me) req.follow = followTarget(me, championKey(me.champion_id))
   try {
-    emit('watch', await startWatch(props.game.watch))
+    emit('watch', { session: await startWatch(req), game: props.game })
   } catch (e) {
     watchError.value = e.status === 503 ? 'Aucun PC spectateur libre pour le moment, réessayez plus tard.' : e.message
   } finally {

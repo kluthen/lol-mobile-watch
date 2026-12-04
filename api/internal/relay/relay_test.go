@@ -33,12 +33,7 @@ func ready() AgentStatus {
 func agentSession(path, state, msg string) AgentStatus {
 	st := ready()
 	st.Ready = false
-	st.Session = &struct {
-		GameID     int64  `json:"game_id"`
-		StreamPath string `json:"stream_path"`
-		State      string `json:"state"`
-		Error      string `json:"error,omitempty"`
-	}{GameID: req.GameID, StreamPath: path, State: state, Error: msg}
+	st.Session = &AgentSession{GameID: req.GameID, StreamPath: path, State: state, Error: msg}
 	return st
 }
 
@@ -250,5 +245,65 @@ func TestPollWakesUp(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("poll not woken by the new command")
+	}
+}
+
+func TestFollow(t *testing.T) {
+	h, _ := newHub(t)
+	h.Report("pc1", ready())
+	faker := Target{RiotID: "Faker#KR1", Champion: "Azir"}
+	caps := Target{RiotID: "Caps#EUW", Champion: "Ahri"}
+
+	// Asked before the agent took the watch: it rides along in the watch command.
+	r := req
+	r.Follow = &faker
+	s, err := h.Watch(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Follow(s.ID, caps); err != nil {
+		t.Fatal(err)
+	}
+	cmd := poll(t, h, "pc1")
+	if cmd.Type != "watch" || cmd.Watch.Follow == nil || *cmd.Watch.Follow != caps {
+		t.Fatalf("watch command %+v", cmd)
+	}
+	if c := poll(t, h, "pc1"); c != nil {
+		t.Fatalf("extra command %+v", c)
+	}
+
+	// Once started: a follow command; the agent's report shows what the camera does.
+	got, err := h.Follow(s.ID, faker)
+	if err != nil || got.Follow == nil || *got.Follow != faker || got.Following != "" {
+		t.Fatalf("follow: %v %+v", err, got)
+	}
+	cmd = poll(t, h, "pc1")
+	if cmd.Type != "follow" || *cmd.Follow != faker || cmd.StreamPath != s.StreamPath {
+		t.Fatalf("follow command %+v", cmd)
+	}
+	st := agentSession(s.StreamPath, "streaming", "")
+	st.Session.Following = "Faker"
+	h.Report("pc1", st)
+	if got := state(t, h, s.ID); got.Following != "Faker" {
+		t.Fatalf("following %+v", got)
+	}
+
+	// A viewer joining with another player: last one wins.
+	r.Follow = &caps
+	if got, err := h.Watch(r); err != nil || *got.Follow != caps {
+		t.Fatalf("join: %v %+v", err, got)
+	}
+	if cmd := poll(t, h, "pc1"); cmd == nil || cmd.Type != "follow" || *cmd.Follow != caps {
+		t.Fatalf("join follow %+v", cmd)
+	}
+
+	if _, err := h.Follow(s.ID, Target{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("empty: %v", err)
+	}
+	if _, err := h.Follow(s.ID, Target{Champion: "Kai'Sa"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bad champion: %v", err)
+	}
+	if _, err := h.Follow("nope", faker); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("unknown: %v", err)
 	}
 }

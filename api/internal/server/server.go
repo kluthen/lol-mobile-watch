@@ -38,6 +38,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/agents", s.agents)
 	mux.HandleFunc("POST /api/watch", s.watch)
 	mux.HandleFunc("GET /api/sessions/{id}", s.session)
+	mux.HandleFunc("POST /api/sessions/{id}/follow", s.follow)
 
 	// Windows agents (X-Agent-ID + bearer token).
 	mux.HandleFunc("POST /api/agent/status", s.agentAuth(s.agentStatus))
@@ -78,6 +79,27 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, sess)
+}
+
+func (s *Server) follow(w http.ResponseWriter, r *http.Request) {
+	var t relay.Target
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&t); err != nil {
+		writeErr(w, http.StatusBadRequest, `attendu: {"riot_id": "Nom#TAG", "champion": "Ahri"}`)
+		return
+	}
+	sess, err := s.Relay.Follow(r.PathValue("id"), t)
+	switch {
+	case errors.Is(err, relay.ErrInvalid):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, relay.ErrUnknown):
+		writeErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, relay.ErrEnded):
+		writeErr(w, http.StatusConflict, err.Error())
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+	default:
+		writeJSON(w, http.StatusOK, sess)
+	}
 }
 
 // --- relay: agents ---

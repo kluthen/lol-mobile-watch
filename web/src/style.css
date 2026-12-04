@@ -41,6 +41,24 @@ html, body, #app { margin: 0; min-height: 100%; background: var(--bg); color: va
 .badge.playing { color: var(--fg); }
 .badge.playing i { background: var(--live); box-shadow: 0 0 8px var(--live); }
 
+/* camera: whom to follow, over the top of the video */
+.follow { position: absolute; top: 0; left: 0; right: 0; display: flex; flex-wrap: wrap; justify-content: center;
+  align-items: center; gap: 6px 18px;
+  padding: calc(8px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 14px max(12px, env(safe-area-inset-left));
+  background: linear-gradient(var(--bar) 60%, transparent); transition: opacity 0.3s; }
+.follow.hidden { opacity: 0; pointer-events: none; }
+.follow .side { display: flex; gap: 6px; }
+.follow button { width: 40px; height: 40px; padding: 0; border-radius: 8px; overflow: hidden; cursor: pointer;
+  background: #0d0f13; color: var(--fg); font-size: .75rem; border: 2px solid transparent; opacity: .75; }
+.follow .t100 button { border-color: rgba(74, 144, 226, .45); }
+.follow .t200 button { border-color: rgba(229, 72, 77, .45); }
+.follow button img { width: 100%; height: 100%; display: block; }
+.follow button.on { opacity: 1; border-color: #c8aa6e; box-shadow: 0 0 10px #c8aa6e; }
+.follow button.on.pending { animation: pulse 1s ease-in-out infinite; }
+.follow button.on.error { border-color: var(--live); box-shadow: none; }
+@keyframes pulse { 50% { box-shadow: 0 0 2px #c8aa6e; } }
+.follow .ferr { flex-basis: 100%; text-align: center; color: #ffb4b4; }
+
 /* ---------- search / game screens ---------- */
 :root { --card: #15171c; --line: #2a2e36; --accent: #c8aa6e; --accent-fg: #111; --blue: #4a90e2; --red: #e5484d; }
 .page { max-width: 640px; margin: 0 auto; padding: calc(16px + env(safe-area-inset-top)) 16px 32px;

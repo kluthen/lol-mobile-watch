@@ -14,7 +14,13 @@ import (
 
 	"github.com/kluthen/lol-mobile-watch/agent/internal/lcu"
 	"github.com/kluthen/lol-mobile-watch/agent/internal/obs"
+	"github.com/kluthen/lol-mobile-watch/agent/internal/replay"
 )
+
+// Camera points the spectator camera at a player (real: replay.Client).
+type Camera interface {
+	Follow(ctx context.Context, t replay.Target) (string, error)
+}
 
 // LoL is the local League client (real: lcu.Client).
 type LoL interface {
@@ -49,6 +55,11 @@ type Options struct {
 	GameRunning func() bool
 	// How long after the launch a missing game process counts as closed (default 30 s).
 	GameGrace time.Duration
+
+	// Camera control (nil: follow requests fail). PrepareLaunch runs before each launch, to turn
+	// the game's Replay API on; its failure is only logged.
+	Camera        Camera
+	PrepareLaunch func() error
 }
 
 // Errors mapped to HTTP statuses by the web layer.
@@ -57,6 +68,7 @@ var (
 	ErrBusy        = errors.New("une session est déjà en cours")
 	ErrUnavailable = errors.New("client League ou OBS indisponible")
 	ErrInvalid     = errors.New("requête invalide")
+	ErrNoSession   = errors.New("aucune session en cours")
 )
 
 type WatchRequest struct {
@@ -64,13 +76,29 @@ type WatchRequest struct {
 	GameID        int64  `json:"game_id"`        // spectator-v5 gameId
 	EncryptionKey string `json:"encryption_key"` // spectator-v5 observers.encryptionKey
 	StreamPath    string `json:"stream_path,omitempty"`
+	// Player the camera follows once the game has loaded (optional).
+	Follow *replay.Target `json:"follow,omitempty"`
 }
 
 var (
 	rePlatform = regexp.MustCompile(`^[A-Za-z]{2,4}[0-9]?$`)
 	reKey      = regexp.MustCompile(`^[A-Za-z0-9+/=]{8,256}$`)
 	rePath     = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	reChampion = regexp.MustCompile(`^[A-Za-z0-9]{1,32}$`)
 )
+
+// ValidTarget rejects empty or odd targets (they only ever reach the Replay API as JSON).
+func ValidTarget(t replay.Target) error {
+	switch {
+	case t.RiotID == "" && t.Champion == "":
+		return fmt.Errorf("%w: joueur à suivre vide", ErrInvalid)
+	case len(t.RiotID) > 64 || strings.ContainsFunc(t.RiotID, func(r rune) bool { return r < 0x20 || r == 0x7f }):
+		return fmt.Errorf("%w: riot_id", ErrInvalid)
+	case t.Champion != "" && !reChampion.MatchString(t.Champion):
+		return fmt.Errorf("%w: champion", ErrInvalid)
+	}
+	return nil
+}
 
 // Validate rejects anything that could inject into the spectator command line.
 func (r WatchRequest) Validate() error {
@@ -83,6 +111,8 @@ func (r WatchRequest) Validate() error {
 		return fmt.Errorf("%w: encryption_key", ErrInvalid)
 	case r.StreamPath != "" && !rePath.MatchString(r.StreamPath):
 		return fmt.Errorf("%w: stream_path %q", ErrInvalid, r.StreamPath)
+	case r.Follow != nil:
+		return ValidTarget(*r.Follow)
 	}
 	return nil
 }
@@ -96,6 +126,10 @@ type Session struct {
 	State      string    `json:"state"` // starting | streaming | error
 	Error      string    `json:"error,omitempty"`
 	StartedAt  time.Time `json:"started_at"`
+
+	Follow      *replay.Target `json:"follow,omitempty"`       // player asked for
+	Following   string         `json:"following,omitempty"`    // selection the game took ("" = pending)
+	FollowError string         `json:"follow_error,omitempty"` // why it could not
 }
 
 type LoLStatus struct {
@@ -132,6 +166,7 @@ type Agent struct {
 	session *Session
 	checked time.Time
 	opMu    sync.Mutex // serializes Watch/Stop
+	camMu   sync.Mutex // serializes camera changes
 }
 
 func New(lol LoL, o OBS, enabled bool, opts Options, log *slog.Logger) *Agent {
@@ -156,6 +191,7 @@ func (a *Agent) Run(ctx context.Context) {
 	defer t.Stop()
 	for {
 		a.Refresh(ctx)
+		a.applyFollow(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -305,7 +341,7 @@ func (a *Agent) Watch(ctx context.Context, r WatchRequest) (*Session, error) {
 	whip, whep := a.streamURLs(path)
 	s := &Session{
 		Platform: strings.ToUpper(r.Platform), GameID: r.GameID, StreamPath: path,
-		WHIPURL: whip, WHEPURL: whep, State: "starting", StartedAt: time.Now(),
+		WHIPURL: whip, WHEPURL: whep, State: "starting", StartedAt: time.Now(), Follow: r.Follow,
 	}
 	a.setSession(s)
 	a.log.Info("watch", "platform", s.Platform, "game", s.GameID, "path", path)
@@ -333,6 +369,11 @@ func (a *Agent) Watch(ctx context.Context, r WatchRequest) (*Session, error) {
 	if a.opts.OBSScene != "" {
 		if err := a.obs.SetScene(ctx, a.opts.OBSScene); err != nil {
 			return fail("scène OBS", err)
+		}
+	}
+	if a.opts.PrepareLaunch != nil {
+		if err := a.opts.PrepareLaunch(); err != nil {
+			a.log.Warn("préparation du lancement (Replay API)", "err", err)
 		}
 	}
 	host := strings.ReplaceAll(a.opts.SpectatorHost, "{platform}", strings.ToLower(r.Platform))
@@ -380,6 +421,64 @@ func (a *Agent) Stop(ctx context.Context) error {
 	a.setSession(nil)
 	a.log.Info("stop", "game", s.GameID)
 	return errors.Join(errs...)
+}
+
+// Follow asks the camera to follow t in the current session. It is applied by the next
+// applyFollow (right away here, then every poll while the game loads).
+func (a *Agent) Follow(ctx context.Context, t replay.Target) error {
+	if err := ValidTarget(t); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	s := a.session
+	if s == nil || (s.State != "starting" && s.State != "streaming") {
+		a.mu.Unlock()
+		return ErrNoSession
+	}
+	s.Follow, s.Following, s.FollowError = &t, "", ""
+	a.mu.Unlock()
+	a.log.Info("suivre", "joueur", t.String(), "game", s.GameID)
+	go a.applyFollow(context.WithoutCancel(ctx))
+	return nil
+}
+
+// applyFollow points the camera at the requested player if it is not done yet. While the game
+// loads it waits for the next call; other failures are reported in the session.
+func (a *Agent) applyFollow(ctx context.Context) {
+	if a.opts.Camera == nil {
+		return
+	}
+	a.camMu.Lock()
+	defer a.camMu.Unlock()
+
+	a.mu.Lock()
+	s := a.session
+	if s == nil || (s.State != "starting" && s.State != "streaming") || s.Follow == nil || s.Following != "" || s.FollowError != "" {
+		a.mu.Unlock()
+		return
+	}
+	t := *s.Follow
+	a.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	name, err := a.opts.Camera.Follow(ctx, t)
+	if errors.Is(err, replay.ErrNotReady) {
+		return
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.session != s || s.Follow == nil || *s.Follow != t { // changed meanwhile: next call
+		return
+	}
+	if err != nil {
+		s.FollowError = err.Error()
+		a.log.Warn("caméra", "joueur", t.String(), "err", err)
+		return
+	}
+	s.Following = name
+	a.log.Info("caméra sur le joueur", "joueur", t.String(), "selection", name)
 }
 
 func (a *Agent) setSession(s *Session) {

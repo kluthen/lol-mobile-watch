@@ -2,12 +2,15 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { WhepClient, StreamOfflineError } from '../whep.js'
 import { config } from '../config.js'
-import { getSession } from '../api.js'
+import { getSession, followPlayer, followTarget } from '../api.js'
+import { championIcon, championKey, championName } from '../ddragon.js'
 
 const props = defineProps({
   initialPath: { type: String, default: '' },
   // Relay session behind this stream ("Watch"): followed for its progress, and kept alive.
   sessionId: { type: String, default: '' },
+  // The game (participants), for choosing whom the camera follows.
+  game: { type: Object, default: null },
 })
 const emit = defineEmits(['back'])
 
@@ -74,6 +77,40 @@ const playerLabel = computed(() => ({
 })[status.value])
 
 const label = computed(() => (status.value !== 'playing' && sessionLabel.value) || playerLabel.value)
+
+// --- camera: whom it follows (shared by everyone watching this game; the last tap wins) ---
+const teams = computed(() => {
+  const ps = props.game?.participants || []
+  return [100, 200].map((id) => ({ id, players: ps.filter((p) => p.team_id === id) }))
+})
+const followError = ref('')
+
+function isFollowed(p) {
+  const f = session.value?.follow
+  if (!f) return false
+  return f.riot_id ? f.riot_id === p.riot_id : f.champion === championKey(p.champion_id)
+}
+// requested → the game took it ("following") or could not ("follow_error")
+const followState = computed(() => {
+  const s = session.value
+  if (!s?.follow) return ''
+  if (s.follow_error) return 'error'
+  return s.following ? 'on' : 'pending'
+})
+
+async function follow(p) {
+  if (!props.sessionId || sessionOver.value) return
+  followError.value = ''
+  try {
+    session.value = await followPlayer(props.sessionId, followTarget(p, championKey(p.champion_id)))
+    // Check soon whether the game took it.
+    clearTimeout(sessionTimer)
+    sessionTimer = setTimeout(followSession, 2000)
+  } catch (e) {
+    followError.value = e.message
+  }
+  poke()
+}
 
 function safeGet(k) { try { return localStorage.getItem(k) } catch { return null } }
 function safeSet(k, v) { try { localStorage.setItem(k, v) } catch {} }
@@ -177,6 +214,21 @@ onBeforeUnmount(() => {
       <div class="spinner" v-if="['connecting', 'offline', 'lost'].includes(status) && !sessionOver" />
       <p>{{ label }}</p>
       <small>{{ whepUrl }}</small>
+    </div>
+
+    <div v-if="sessionId && game && !sessionOver" class="follow" :class="{ hidden: !showUi }" @click.stop="poke">
+      <div v-for="t in teams" :key="t.id" class="side" :class="'t' + t.id">
+        <button v-for="p in t.players" :key="p.puuid || p.riot_id + p.champion_id"
+                :class="{ on: isFollowed(p), [followState]: isFollowed(p) }"
+                :title="(p.riot_id || 'Joueur') + ' — ' + championName(p.champion_id)"
+                @click.stop="follow(p)">
+          <img v-if="championIcon(p.champion_id)" :src="championIcon(p.champion_id)" :alt="championName(p.champion_id)" />
+          <span v-else>{{ championName(p.champion_id).slice(0, 2) }}</span>
+        </button>
+      </div>
+      <small v-if="followError || session?.follow_error" class="ferr">
+        Caméra : {{ followError || session.follow_error }}
+      </small>
     </div>
 
     <div class="bar" :class="{ hidden: !showUi }">

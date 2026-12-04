@@ -40,6 +40,19 @@ export function startWatch(watch) {
   return request('/api/watch', { method: 'POST', body: watch })
 }
 
+// A participant as a camera target for the relay.
+export function followTarget(participant, championKey) {
+  const t = {}
+  if (participant.riot_id) t.riot_id = participant.riot_id
+  if (championKey) t.champion = championKey
+  return t
+}
+
+// Points the session's camera at a player (shared stream: the last request wins).
+export function followPlayer(id, target) {
+  return request(`/api/sessions/${encodeURIComponent(id)}/follow`, { method: 'POST', body: target })
+}
+
 // Session progress; calling it also tells the relay someone is still watching.
 export function getSession(id) {
   return request(`/api/sessions/${encodeURIComponent(id)}`)

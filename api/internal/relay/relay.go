@@ -36,6 +36,7 @@ var (
 	ErrNoAgent = errors.New("aucun agent disponible pour le moment")
 	ErrInvalid = errors.New("requête invalide")
 	ErrUnknown = errors.New("session inconnue")
+	ErrEnded   = errors.New("session terminée")
 )
 
 // Timings; the zero Config uses the defaults below.
@@ -78,25 +79,50 @@ type AgentStatus struct {
 		Available bool `json:"available"`
 		Streaming bool `json:"streaming"`
 	} `json:"obs"`
-	Session *struct {
-		GameID     int64  `json:"game_id"`
-		StreamPath string `json:"stream_path"`
-		State      string `json:"state"`
-		Error      string `json:"error,omitempty"`
-	} `json:"session"`
+	Session *AgentSession `json:"session"`
 }
 
-// WatchRequest is what a viewer sends (the game card's "watch" object).
+type AgentSession struct {
+	GameID      int64  `json:"game_id"`
+	StreamPath  string `json:"stream_path"`
+	State       string `json:"state"`
+	Error       string `json:"error,omitempty"`
+	Following   string `json:"following,omitempty"`
+	FollowError string `json:"follow_error,omitempty"`
+}
+
+// Target is a player for the spectator camera to follow (a participant of the game).
+type Target struct {
+	RiotID   string `json:"riot_id,omitempty"`  // "Name#TAG" (hidden players: what Riot's API gives)
+	Champion string `json:"champion,omitempty"` // Data Dragon champion id ("MonkeyKing")
+}
+
+func (t Target) validate() error {
+	switch {
+	case t.RiotID == "" && t.Champion == "":
+		return fmt.Errorf("%w: joueur à suivre vide", ErrInvalid)
+	case len(t.RiotID) > 64 || strings.ContainsFunc(t.RiotID, func(r rune) bool { return r < 0x20 || r == 0x7f }):
+		return fmt.Errorf("%w: riot_id", ErrInvalid)
+	case t.Champion != "" && !reChampion.MatchString(t.Champion):
+		return fmt.Errorf("%w: champion", ErrInvalid)
+	}
+	return nil
+}
+
+// WatchRequest is what a viewer sends (the game card's "watch" object, and optionally the
+// player to follow).
 type WatchRequest struct {
-	Platform      string `json:"platform"`
-	GameID        int64  `json:"game_id"`
-	EncryptionKey string `json:"encryption_key"`
+	Platform      string  `json:"platform"`
+	GameID        int64   `json:"game_id"`
+	EncryptionKey string  `json:"encryption_key"`
+	Follow        *Target `json:"follow,omitempty"`
 }
 
 var (
 	rePlatform = regexp.MustCompile(`^[A-Za-z]{2,4}[0-9]?$`)
 	reKey      = regexp.MustCompile(`^[A-Za-z0-9+/=]{8,256}$`)
 	reAgentID  = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+	reChampion = regexp.MustCompile(`^[A-Za-z0-9]{1,32}$`)
 )
 
 func (r WatchRequest) validate() error {
@@ -107,6 +133,8 @@ func (r WatchRequest) validate() error {
 		return fmt.Errorf("%w: game_id", ErrInvalid)
 	case !reKey.MatchString(r.EncryptionKey):
 		return fmt.Errorf("%w: encryption_key", ErrInvalid)
+	case r.Follow != nil:
+		return r.Follow.validate()
 	}
 	return nil
 }
@@ -115,18 +143,20 @@ func ValidAgentID(id string) bool { return reAgentID.MatchString(id) }
 
 // Command is what an agent receives. Watch matches the agent's POST /api/watch body.
 type Command struct {
-	Type      string     `json:"type"` // watch | stop
+	Type      string     `json:"type"` // watch | follow | stop
 	SessionID string     `json:"session_id"`
 	Watch     *WatchArgs `json:"watch,omitempty"`
-	// stop: only if the agent's current session streams to this path.
+	Follow    *Target    `json:"follow,omitempty"`
+	// follow, stop: only if the agent's current session streams to this path.
 	StreamPath string `json:"stream_path,omitempty"`
 }
 
 type WatchArgs struct {
-	Platform      string `json:"platform"`
-	GameID        int64  `json:"game_id"`
-	EncryptionKey string `json:"encryption_key"`
-	StreamPath    string `json:"stream_path"`
+	Platform      string  `json:"platform"`
+	GameID        int64   `json:"game_id"`
+	EncryptionKey string  `json:"encryption_key"`
+	StreamPath    string  `json:"stream_path"`
+	Follow        *Target `json:"follow,omitempty"`
 }
 
 // Session is what viewers see.
@@ -138,6 +168,12 @@ type Session struct {
 	State      string    `json:"state"`
 	Error      string    `json:"error,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
+
+	// Camera: the player last asked for (any viewer: the last one wins) and what the game
+	// actually follows ("" while pending), as the agent reports it.
+	Follow      *Target `json:"follow,omitempty"`
+	Following   string  `json:"following,omitempty"`
+	FollowError string  `json:"follow_error,omitempty"`
 
 	agentID   string
 	key       string
@@ -307,6 +343,9 @@ func (h *Hub) Report(agentID string, st AgentStatus) {
 			h.log.Info("session en direct", "session", s.ID, "agent", agentID, "path", s.StreamPath)
 		}
 	}
+	if as := st.Session; as != nil && as.StreamPath == s.StreamPath {
+		s.Following, s.FollowError = as.Following, as.FollowError
+	}
 	h.sweep(now)
 }
 
@@ -352,6 +391,9 @@ func (h *Hub) Watch(r WatchRequest) (Session, error) {
 	gk := gameKey(r.Platform, r.GameID)
 	if s := h.sessions[h.byGame[gk]]; s != nil && s.active() {
 		s.viewedAt = now
+		if r.Follow != nil {
+			h.follow(s, *r.Follow)
+		}
 		return *s, nil
 	}
 
@@ -372,15 +414,56 @@ func (h *Hub) Watch(r WatchRequest) (Session, error) {
 		ID: newID(), Platform: strings.ToUpper(r.Platform), GameID: r.GameID,
 		StreamPath: fmt.Sprintf("%s-%d", strings.ToLower(r.Platform), r.GameID),
 		State:      Pending, CreatedAt: now, agentID: agentID, key: r.EncryptionKey, viewedAt: now,
+		Follow: r.Follow,
 	}
 	h.sessions[s.ID], h.byGame[gk] = s, s.ID
 	a := h.agents[agentID]
 	a.session = s.ID
 	h.push(a, Command{Type: "watch", SessionID: s.ID, Watch: &WatchArgs{
 		Platform: s.Platform, GameID: s.GameID, EncryptionKey: r.EncryptionKey, StreamPath: s.StreamPath,
+		Follow: r.Follow,
 	}})
 	h.log.Info("session créée", "session", s.ID, "agent", agentID, "game", gk, "path", s.StreamPath)
 	return *s, nil
+}
+
+// Follow points the session's camera at t: whoever asks last wins.
+func (h *Hub) Follow(id string, t Target) (Session, error) {
+	if err := t.validate(); err != nil {
+		return Session{}, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.Now()
+	h.sweep(now)
+	s := h.sessions[id]
+	if s == nil {
+		return Session{}, ErrUnknown
+	}
+	if !s.active() {
+		return *s, ErrEnded
+	}
+	s.viewedAt = now
+	h.follow(s, t)
+	return *s, nil
+}
+
+// follow records t and gets it to the agent: in the watch still queued, or as a command.
+// Caller holds mu.
+func (h *Hub) follow(s *Session, t Target) {
+	s.Follow, s.Following, s.FollowError = &t, "", ""
+	a := h.agents[s.agentID]
+	if a == nil {
+		return
+	}
+	for i, c := range a.queue {
+		if c.Type == "watch" && c.SessionID == s.ID {
+			a.queue[i].Watch.Follow = &t
+			return
+		}
+	}
+	h.push(a, Command{Type: "follow", SessionID: s.ID, StreamPath: s.StreamPath, Follow: &t})
+	h.log.Info("suivi demandé", "session", s.ID, "joueur", t.RiotID, "champion", t.Champion)
 }
 
 // Get returns a session and counts the call as a viewer being there.
