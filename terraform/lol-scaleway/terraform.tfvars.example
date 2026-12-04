@@ -13,9 +13,8 @@ ssh_public_keys = {
 
 # Public name of the site: its A record must point to the public_ip output (Caddy's certificate).
 site_domain = "lol.example.com"
-# Tag of lmw-api / lmw-web pushed to the registry (deploy/scaleway/push-images.sh prints it).
-image_tag = "abc1234"
-# riot_api_key: never here. export TF_VAR_riot_api_key="$RIOT_API"
+
+# riot_api_key: never here. ./tf.sh passes RIOT_API from the repo's .env.
 
 # DNS zone hosted in Scaleway Domains & DNS; leave empty to create the records by hand elsewhere.
 # dns_zone = "example.com"   # with dns_name = "lol" (default): lol.example.com

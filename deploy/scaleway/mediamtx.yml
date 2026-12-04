@@ -1,4 +1,6 @@
-# MediaMTX for lol-mobile-watch on the Scaleway VM. WebRTC only.
+# MediaMTX for lol-mobile-watch on the Scaleway VM, written to /opt/lol by cloud-init. WebRTC only.
+# A file, not an inline compose config: the container is read-only, and compose only bind-mounts
+# file-based configs into read-only containers.
 # Signalling goes through Caddy: https://<site>/mtx/<path>/whip (publish), /whep (read).
 # Media goes straight to the published port 8189 (UDP, TCP fallback) on the VM's public IP.
 logLevel: info
@@ -23,12 +25,12 @@ webrtcIPsFromInterfaces: no
 webrtcAdditionalHosts: []
 
 # Publishing needs the token: OBS "Bearer Token" = agent:<password>
-# (MTX_AUTHINTERNALUSERS_0_PASS in mediamtx.env). Unlike the old VPS there is no tailnet
+# (MTX_AUTHINTERNALUSERS_0_PASS, from MTX_PUBLISH_PASS in .env). Unlike the old VPS there is no tailnet
 # filter: the token is the only protection. Reading is open for now.
 authMethod: internal
 authInternalUsers:
   - user: agent
-    pass: change-me-in-env      # overridden from mediamtx.env; deploy.sh generates it once
+    pass: change-me-in-env      # overridden by MTX_AUTHINTERNALUSERS_0_PASS (Terraform-generated)
     ips: []
     permissions:
       - action: publish

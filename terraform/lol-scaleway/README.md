@@ -12,31 +12,31 @@ Internet par son IP publique réservée. Tout y tourne en Docker Compose :
 Terraform crée aussi :
 
 - un groupe de sécurité, SSH limité à `admin_cidrs` ;
-- une clé SSH publique par personne (`ssh_public_keys`) ;
-- un registre de conteneurs privé (`registry.tf`) pour les images `lmw-api` et
-  `lmw-web` ;
 - en option, l'enregistrement DNS `<dns_name>.<dns_zone>` si la zone est
   hébergée chez Scaleway Domains & DNS (`dns_zone`) ;
 - tout le reste par cloud-init au premier démarrage (`cloud-init.tf`) : Docker,
-  les fichiers de [`deploy/scaleway/`](../../deploy/scaleway/), les secrets et
-  le démarrage de la stack (`lmw.service`).
+  `compose.yaml` et `mediamtx.yml` de
+  [`deploy/scaleway/`](../../deploy/scaleway/), un `.env` avec les variables et
+  les secrets, les clés SSH des admins, les images publiques (Caddy, MediaMTX).
 
 Pas de réseau privé pour l'instant. Il viendra avec la base managée (API + base
 sur un `scaleway_vpc_private_network`).
 
-`terraform apply` est le déploiement : aucun déploiement depuis un poste
-d'admin. Les images doivent être poussées avant
-([`deploy/scaleway/push-images.sh`](../../deploy/scaleway/push-images.sh)).
-Toute modification de cloud-init (tag d'image, clé Riot, fichier de déploiement)
+Pas de registre ni de clé IAM : nos comptes Scaleway (membres de
+l'organisation de l'école) n'ont aucun droit IAM. Après l'`apply`,
+[`deploy/scaleway/send-images.sh`](../../deploy/scaleway/send-images.sh)
+construit `lmw-api` et `lmw-web` en local, les envoie par SSH et démarre la
+stack ; c'est aussi lui qui déploie chaque nouvelle version.
+Toute modification de cloud-init (clé Riot, clé SSH, fichier de déploiement)
 recrée la VM, car cloud-init ne s'exécute qu'au premier démarrage ; l'IP
 réservée, donc le DNS, ne change pas. Exploitation :
 [`deploy/scaleway/README.md`](../../deploy/scaleway/README.md).
 
-Les secrets (clé Riot, mot de passe de publication MediaMTX, clé de lecture du
-registre) passent par cloud-init : ils sont dans l'état Terraform et dans les
+Les secrets (clé Riot, mot de passe de publication MediaMTX) passent par
+cloud-init : ils sont dans l'état Terraform et dans les
 métadonnées de la VM. Scaleway ne sert `user_data` qu'aux ports source
-privilégiés, et `lmw.service` interdit aux conteneurs de joindre le service de
-métadonnées.
+privilégiés, et une règle iptables posée par cloud-init interdit aux conteneurs
+de joindre le service de métadonnées (jusqu'au prochain redémarrage).
 
 ## Pré-requis
 
@@ -44,7 +44,9 @@ métadonnées.
 2. Disposer d'un compte Scaleway et d'une paire de clés API, ou définir
    `SCW_ACCESS_KEY`, `SCW_SECRET_KEY` et `SCW_DEFAULT_PROJECT_ID` dans
    l'environnement.
-3. Chacun ajoute sa clé SSH **publique** dans `ssh_public_keys`. Aucune clé
+3. Chacun ajoute sa clé SSH **publique** dans `ssh_public_keys` : cloud-init
+   l'installe pour root (nos comptes n'ont pas les droits IAM pour enregistrer
+   des clés dans le projet). Aucune clé
    privée n'est partagée ; chacun a aussi sa propre clé API Scaleway.
 4. Mettre dans `admin_cidrs` les IP publiques réelles des admins (`/32`).
    `0.0.0.0/0` est refusé.
@@ -55,18 +57,23 @@ configuration utilisée ici.
 
 ## Utilisation
 
-Depuis ce dossier :
+Depuis ce dossier. `tf.sh` lance `terraform` après avoir chargé le `.env` du
+dépôt (`SCW_*`, et `RIOT_API` en `TF_VAR_riot_api_key`), sans jamais poser de
+question (`TF_INPUT=0`) :
 
-```powershell
-Copy-Item terraform.tfvars.example terraform.tfvars
+```bash
+cp terraform.tfvars.example terraform.tfvars
 # Modifier terraform.tfvars avec les valeurs réelles
-terraform init
+./tf.sh init
 terraform fmt -check
-terraform validate
-$env:TF_VAR_riot_api_key = "<clé Riot>"   # bash : export TF_VAR_riot_api_key="$RIOT_API"
-terraform plan -input=false -out=tfplan
-terraform apply tfplan
+./tf.sh validate
+./tf.sh plan -out=tfplan
+./tf.sh apply tfplan
 ```
+
+Sous PowerShell, sans `tf.sh` : définir `SCW_ACCESS_KEY`, `SCW_SECRET_KEY`,
+`SCW_DEFAULT_PROJECT_ID` et `$env:TF_VAR_riot_api_key`, puis
+`terraform plan -input=false -out=tfplan`.
 
 Les sorties affichent l'adresse IP publique et les URL de service. Après le
 premier démarrage, vérifier cloud-init sur la VM :

@@ -1,6 +1,11 @@
-# lol-mobile-watch on the Scaleway VM (/opt/lol). Written there by deploy/scaleway/deploy.sh.
-# Variables in /opt/lol/.env (no secret): REGISTRY, TAG, SITE_ADDRESS, PUBLIC_IP.
-# Secrets, one file per container, mode 600: api.env (RIOT_API), mediamtx.env (publish password).
+# lol-mobile-watch on the Scaleway VM, written to /opt/lol by cloud-init
+# (terraform/lol-scaleway/cloud-init.tf) with mediamtx.yml and .env (mode 600):
+#   SITE_ADDRESS, PUBLIC_IP, RIOT_API, MTX_PUBLISH_PASS
+# lmw-web and lmw-api are not in any registry: deploy/scaleway/send-images.sh loads them over SSH
+# under the tag `live` (and their git sha), then runs `docker compose up -d`.
+# Each secret reaches only the service that names it. The Caddyfile is inline (configs:), so `$`
+# in it is compose interpolation; write `$$` for a literal one. Inline configs cannot go into
+# read-only containers, hence mediamtx.yml stays a file.
 name: lmw
 
 services:
@@ -11,31 +16,32 @@ services:
       - "80:80"           # ACME challenge, redirect to HTTPS
       - "443:443"         # everything: web app, /api, /mtx
       - "443:443/udp"     # HTTP/3
-    environment:
-      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+    configs:
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data  # certificates: keep across deploys (Let's Encrypt rate limits)
+      - caddy_data:/data  # certificates: lost when the VM is re-created (Let's Encrypt limits!)
       - caddy_config:/config
     depends_on: [web, mediamtx]
 
   web:
-    image: ${REGISTRY:?}/lmw-web:${TAG:?}
+    image: lmw-web:live
+    pull_policy: never
     restart: unless-stopped
     # nginx serves the Vue app and proxies /api/ to api:8091 (web/nginx.conf).
-    volumes:
-      - ./config.json:/usr/share/nginx/html/config.json:ro
+    # Its /config.json is answered by Caddy instead (read-only container).
     read_only: true
     tmpfs: [/var/cache/nginx, /var/run, /tmp]
     mem_limit: 64m
     depends_on: [api]
 
   api:
-    image: ${REGISTRY:?}/lmw-api:${TAG:?}
+    image: lmw-api:live
+    pull_policy: never
     restart: unless-stopped
-    env_file: api.env     # RIOT_API
     environment:
       LISTEN: ":8091"
+      RIOT_API: ${RIOT_API:?set RIOT_API in .env}
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -45,8 +51,8 @@ services:
   mediamtx:
     image: bluenviron/mediamtx:1.21.3
     restart: unless-stopped
-    env_file: mediamtx.env  # MTX_AUTHINTERNALUSERS_0_PASS (agents' publish password)
     environment:
+      MTX_AUTHINTERNALUSERS_0_PASS: ${MTX_PUBLISH_PASS:?set MTX_PUBLISH_PASS in .env}
       MTX_WEBRTCADDITIONALHOSTS: ${PUBLIC_IP:?set PUBLIC_IP in .env}
     volumes:
       - ./mediamtx.yml:/mediamtx.yml:ro
@@ -57,6 +63,35 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 256m
+
+configs:
+  # SITE_ADDRESS: a domain whose A record points to the VM (Let's Encrypt through port 80).
+  caddyfile:
+    content: |
+      ${SITE_ADDRESS:?set SITE_ADDRESS in .env} {
+      	encode zstd gzip
+
+      	# MediaMTX: WHIP publish (agents, Bearer agent:<password>) and WHEP read (mobiles).
+      	# The prefix is stripped on the way in and put back on the session URL (Location)
+      	# on the way out, so DELETE/PATCH on the session still reach MediaMTX.
+      	handle_path /mtx/* {
+      		reverse_proxy mediamtx:8889 {
+      			header_down Location "^/" "/mtx/"
+      		}
+      	}
+
+      	# Runtime config of the web app (web/src/config.js).
+      	handle /config.json {
+      		header Content-Type application/json
+      		header Cache-Control "no-store"
+      		respond `{"mediamtx_url": "https://${SITE_ADDRESS}/mtx"}`
+      	}
+
+      	# Everything else: the web container (Vue app; its nginx forwards /api/ to api:8091).
+      	handle {
+      		reverse_proxy web:80
+      	}
+      }
 
 volumes:
   caddy_data:

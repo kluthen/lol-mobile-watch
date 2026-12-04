@@ -1,5 +1,6 @@
 locals {
-  hostname = var.dns_zone == "" ? scaleway_instance_ip.public.address : "${var.dns_name}.${var.dns_zone}"
+  # The certificate is for site_domain only: the bare IP would not serve HTTPS.
+  hostname = var.site_domain
 }
 
 output "public_ip" {
@@ -20,16 +21,6 @@ output "ssh" {
   value = "ssh root@${scaleway_instance_ip.public.address}"
 }
 
-output "registry_endpoint" {
-  description = "Image prefix: <endpoint>/lmw-api:<tag>, <endpoint>/lmw-web:<tag>."
-  value       = data.scaleway_registry_namespace.main.endpoint
-}
-
-output "registry_pull_secret" {
-  description = "Read-only registry secret for the VM's docker login (terraform output -raw registry_pull_secret)."
-  value       = scaleway_iam_api_key.registry_pull.secret_key
-  sensitive   = true
-}
 
 output "mtx_publish_bearer" {
   description = "Agents' OBS Bearer token for WHIP (mediamtx_bearer): terraform output -raw mtx_publish_bearer."

@@ -16,12 +16,6 @@ locals {
   ]
 }
 
-# One key per person: Scaleway installs every project key on the VM at first boot.
-resource "scaleway_iam_ssh_key" "team" {
-  for_each   = var.ssh_public_keys
-  name       = "${var.team_id}-${each.key}"
-  public_key = each.value
-}
 
 # Reserved public IP: it survives the VM being recreated, so DNS keeps pointing right.
 resource "scaleway_instance_ip" "public" {}
@@ -60,10 +54,11 @@ resource "scaleway_instance_server" "vm" {
   security_group_id = scaleway_instance_security_group.sg.id
   tags              = [var.team_id]
 
+  # Local SSD: our accounts have no rights on the Block Storage API (sbs_volume). It lives and
+  # dies with the VM, like everything on it.
   root_volume {
-    volume_type           = "sbs_volume"
+    volume_type           = "l_ssd"
     size_in_gb            = var.root_volume_size_gb
-    sbs_iops              = 5000
     delete_on_termination = true
   }
 
@@ -76,7 +71,6 @@ resource "scaleway_instance_server" "vm" {
     replace_triggered_by = [terraform_data.cloud_init]
   }
 
-  depends_on = [scaleway_iam_ssh_key.team, scaleway_iam_policy.registry_pull]
 }
 
 # Only when the zone is hosted in Scaleway Domains & DNS.

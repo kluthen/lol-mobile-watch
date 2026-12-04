@@ -32,7 +32,7 @@ variable "admin_cidrs" {
 
 variable "ssh_public_keys" {
   type        = map(string)
-  description = "One SSH public key per person ({ name = \"ssh-ed25519 AAAA...\" }). Never share a private key."
+  description = "One SSH public key per person ({ name = \"ssh-ed25519 AAAA...\" }), installed for root by cloud-init (our accounts have no IAM rights to register project keys). Never share a private key. Changing it re-creates the VM."
 
   validation {
     condition     = length(var.ssh_public_keys) > 0
@@ -48,12 +48,12 @@ variable "instance_type" {
 
 variable "root_volume_size_gb" {
   type        = number
-  description = "Root volume size in GiB, for each VM."
+  description = "Root volume size in GB (local SSD; DEV1-M allows at most 40)."
   default     = 20
 
   validation {
-    condition     = var.root_volume_size_gb >= 10
-    error_message = "root_volume_size_gb must be at least 10 GiB."
+    condition     = var.root_volume_size_gb >= 10 && var.root_volume_size_gb <= 40
+    error_message = "root_volume_size_gb must be between 10 and 40 GB (DEV1-M local SSD)."
   }
 }
 
@@ -69,24 +69,15 @@ variable "dns_name" {
   default     = "lol"
 }
 
-variable "registry_namespace" {
-  type        = string
-  description = "Name of the existing Scaleway container registry namespace (not created here)."
-  default     = "lol-watch-bastien-gabien-clement"
-}
 
 variable "site_domain" {
   type        = string
   description = "Public name of the site (e.g. \"lol.upsilon-hub.com\"). Its A record must point to public_ip: Caddy gets the certificate through it."
 }
 
-variable "image_tag" {
-  type        = string
-  description = "Tag of lmw-api and lmw-web in the registry (git short sha, pushed beforehand). Changing it re-creates the VM."
-}
 
 variable "riot_api_key" {
   type        = string
-  description = "Riot API key. Pass it from the environment: export TF_VAR_riot_api_key=\"$RIOT_API\". Changing it re-creates the VM."
+  description = "Riot API key. ./tf.sh passes it from RIOT_API in the repo's .env. Changing it re-creates the VM."
   sensitive   = true
 }
