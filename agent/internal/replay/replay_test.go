@@ -92,6 +92,14 @@ func TestFollowWhileLoading(t *testing.T) {
 	if _, err := c.Follow(context.Background(), Target{RiotID: "SSO Axel#MMM2"}); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("loading: %v", err)
 	}
+	c404 := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"errorCode":"RESOURCE_NOT_FOUND","httpStatus":404,"message":"Invalid URI format"}`, 404)
+	}))
+	defer c404.Close()
+	c.Base = c404.URL // game loading: the API is up, its replay routes not yet
+	if _, err := c.Follow(context.Background(), Target{RiotID: "SSO Axel#MMM2"}); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("404 while loading: %v", err)
+	}
 	c.Base = "https://127.0.0.1:1" // game not started
 	if _, err := c.Follow(context.Background(), Target{RiotID: "SSO Axel#MMM2"}); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("no game: %v", err)

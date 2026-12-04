@@ -128,20 +128,21 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	return nil
 }
 
-// Players lists the game's players once the game runs (ErrNotReady while loading).
+// Players lists the game's players once the game runs. While it loads (no server yet, or the
+// server answering 404 "Invalid URI format" to /replay/playback, seen live), it is ErrNotReady.
 func (c *Client) Players(ctx context.Context) ([]Player, error) {
 	var pb struct {
 		Time float64 `json:"time"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/replay/playback", nil, &pb); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w (%v)", ErrNotReady, err)
 	}
 	if pb.Time <= 0 {
 		return nil, ErrNotReady
 	}
 	var ps []Player
 	if err := c.do(ctx, http.MethodGet, "/liveclientdata/playerlist", nil, &ps); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w (%v)", ErrNotReady, err)
 	}
 	if len(ps) == 0 {
 		return nil, ErrNotReady
