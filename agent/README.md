@@ -97,6 +97,19 @@ bin/lmw-agent -config /tmp/lmw.json
   `%APPDATA%\obs-studio\.sentinel\run_*` avant de le lancer quand il ne tourne pas.
 - VAN 57 après réinstallation de Vanguard : redémarrer Windows.
 
+## Bout en bout via l'API relais (2026-12-04)
+
+- « Regarder » (ici `POST /api/watch` avec le `watch` d'une partie Challenger EUW en cours) →
+  l'API confie la partie à l'agent `bastienbureau` → spectateur + OBS → MediaMTX de la VM
+  Scaleway, chemin `euw1-<gameId>` : session `streaming` 2 s après la demande, flux lu sur
+  https://lol.upsilon-hub.com.
+- Le spectateur tient cette fois : jeu vivant après 200 s et plus, vue de la partie en direct à
+  l'écran, sans l'erreur « errors fetching data chunks » des essais de novembre et du
+  2026-12-01 (le r3dlog s'arrête à `Fetch MetaData Phase`, sans erreur). Cause de l'ancien
+  échec non identifiée : à surveiller.
+- La capture « plein écran quelconque » d'OBS prend la fenêtre plein écran au premier plan : si
+  quelqu'un utilise le PC (autre jeu), c'est elle qui part dans le flux.
+
 ## À vérifier sur une vraie machine
 
 - Comportement d'OBS quand le stream démarre avant que la fenêtre du jeu existe.
