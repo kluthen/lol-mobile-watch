@@ -42,6 +42,13 @@ type Options struct {
 	KillGame          func() error
 	SaveEnabled       func(bool) error
 	PollInterval      time.Duration
+
+	// Watching the launched game (nil: not checked). GameFailure gives why the game launched at
+	// or after a time gave up ("" while it has not); GameRunning whether its process exists.
+	GameFailure func(since time.Time) string
+	GameRunning func() bool
+	// How long after the launch a missing game process counts as closed (default 30 s).
+	GameGrace time.Duration
 }
 
 // Errors mapped to HTTP statuses by the web layer.
@@ -131,6 +138,9 @@ func New(lol LoL, o OBS, enabled bool, opts Options, log *slog.Logger) *Agent {
 	if opts.PollInterval == 0 {
 		opts.PollInterval = 3 * time.Second
 	}
+	if opts.GameGrace == 0 {
+		opts.GameGrace = 30 * time.Second
+	}
 	if opts.KillGame == nil {
 		opts.KillGame = func() error { return nil }
 	}
@@ -171,15 +181,67 @@ func (a *Agent) Refresh(ctx context.Context) {
 		ob.Available, ob.Status = true, st
 	}
 
+	s, started := a.update(ls, ob)
+	// The spectator game gave up or closed: without it, OBS would stream whatever is on screen.
+	if s != nil {
+		if reason := a.gameGone(started); reason != "" {
+			a.abort(ctx, s, reason)
+		}
+	}
+}
+
+// update stores the polled statuses and returns the session if it is starting or streaming.
+func (a *Agent) update(ls LoLStatus, ob OBSStatus) (*Session, time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if ls.Available != a.lolSt.Available || ob.Available != a.obsSt.Available {
 		a.log.Info("disponibilité", "lol", ls.Available, "obs", ob.Available)
 	}
 	a.lolSt, a.obsSt, a.checked = ls, ob, time.Now()
+	s := a.session
 	// The stream died on its own (OBS stopped, network…): flag the session.
-	if s := a.session; s != nil && s.State == "streaming" && ob.Available && !ob.Streaming {
+	if s != nil && s.State == "streaming" && ob.Available && !ob.Streaming {
 		s.State, s.Error = "error", "le stream OBS s'est arrêté"
+	}
+	if s == nil || (s.State != "starting" && s.State != "streaming") {
+		return nil, time.Time{}
+	}
+	return s, s.StartedAt
+}
+
+func (a *Agent) gameGone(started time.Time) string {
+	if a.opts.GameFailure != nil {
+		if r := a.opts.GameFailure(started); r != "" {
+			return r
+		}
+	}
+	if a.opts.GameRunning != nil && time.Since(started) > a.opts.GameGrace && !a.opts.GameRunning() {
+		return "le jeu spectateur s'est fermé"
+	}
+	return ""
+}
+
+// abort fails session s (if still current), stops the stream and closes the game (and its
+// error box). The session stays, in error, until Stop.
+func (a *Agent) abort(ctx context.Context, s *Session, reason string) {
+	a.mu.Lock()
+	if a.session != s || s.State == "error" {
+		a.mu.Unlock()
+		return
+	}
+	s.State, s.Error = "error", reason
+	a.mu.Unlock()
+	a.log.Warn("session interrompue", "game", s.GameID, "path", s.StreamPath, "reason", reason)
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if st, err := a.obs.Status(ctx); err == nil && st.Streaming {
+		if err := a.obs.StopStream(ctx); err != nil {
+			a.log.Warn("arrêt du stream", "err", err)
+		}
+	}
+	if err := a.opts.KillGame(); err != nil {
+		a.log.Warn("fermeture du jeu", "err", err)
 	}
 }
 

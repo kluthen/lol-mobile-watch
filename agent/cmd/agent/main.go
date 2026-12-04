@@ -12,12 +12,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
 	"github.com/kluthen/lol-mobile-watch/agent/internal/agent"
 	"github.com/kluthen/lol-mobile-watch/agent/internal/central"
 	"github.com/kluthen/lol-mobile-watch/agent/internal/config"
+	"github.com/kluthen/lol-mobile-watch/agent/internal/gamelog"
 	"github.com/kluthen/lol-mobile-watch/agent/internal/lcu"
 	"github.com/kluthen/lol-mobile-watch/agent/internal/obs"
 	"github.com/kluthen/lol-mobile-watch/agent/internal/proc"
@@ -57,6 +59,14 @@ func run(cfgPath string, log *slog.Logger) error {
 	o := obs.New(cfg.OBSURL, cfg.OBSPassword)
 	defer o.Close()
 
+	// Watch the spectator game itself (Windows only: on Linux there is no game to watch).
+	var gameFailure func(time.Time) string
+	var gameRunning func() bool
+	if runtime.GOOS == "windows" {
+		gameFailure = func(since time.Time) string { return gamelog.Failure(lol.Dir, since) }
+		gameRunning = proc.GameRunning
+	}
+
 	a := agent.New(lol, o, state.Enabled, agent.Options{
 		SpectatorHost:     cfg.SpectatorHost,
 		MediaMTXURL:       cfg.MediaMTXURL,
@@ -65,6 +75,8 @@ func run(cfgPath string, log *slog.Logger) error {
 		DefaultPath:       cfg.StreamPath,
 		OBSScene:          cfg.OBSScene,
 		KillGame:          proc.KillGame,
+		GameFailure:       gameFailure,
+		GameRunning:       gameRunning,
 		SaveEnabled: func(on bool) error {
 			return config.SaveState(cfg.Path(), config.State{Enabled: on})
 		},

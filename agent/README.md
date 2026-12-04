@@ -109,6 +109,12 @@ bin/lmw-agent -config /tmp/lmw.json
   échec non identifiée : à surveiller.
 - La capture « plein écran quelconque » d'OBS prend la fenêtre plein écran au premier plan : si
   quelqu'un utilise le PC (autre jeu), c'est elle qui part dans le flux.
+- Le même jour, 1 lancement sur 3 a de nouveau échoué sur « errors fetching data chunks » (à
+  107 s ; même dans les lancements réussis, « Replay connection ready » n'arrive qu'à ~95 s).
+  OBS continuait alors de diffuser l'écran, session toujours « streaming ». Depuis, l'agent
+  surveille le jeu lancé : dès que son r3dlog signale l'échec (ou `GAMESTATE_EXIT`), ou que le
+  processus a disparu passé 30 s, il coupe le stream, ferme le jeu (et sa boîte d'erreur) et
+  passe la session en erreur ; l'API relais la termine et l'app affiche l'échec.
 
 ## À vérifier sur une vraie machine
 
