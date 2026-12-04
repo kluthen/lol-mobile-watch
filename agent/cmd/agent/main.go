@@ -77,7 +77,7 @@ func run(cfgPath string, log *slog.Logger) error {
 	defer stop()
 
 	go a.Run(ctx)
-	go central.Run(ctx, central.Config{URL: cfg.CentralURL, EnrollmentToken: cfg.EnrollmentToken}, a, log)
+	go central.Run(ctx, central.Config{URL: cfg.CentralURL, Token: cfg.CentralToken, AgentID: cfg.AgentID}, a, log)
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,

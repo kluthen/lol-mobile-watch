@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { championName, championIcon, queueName } from '../ddragon.js'
+import { startWatch } from '../api.js'
 
 const props = defineProps({
   game: { type: Object, required: true },
@@ -30,6 +31,21 @@ const teams = computed(() => {
     { id: 200, label: 'Équipe rouge', players: by[200] },
   ]
 })
+
+// "Watch": the relay picks a Windows agent (or joins the stream of this game already running).
+const starting = ref(false)
+const watchError = ref('')
+async function watchGame() {
+  watchError.value = ''
+  starting.value = true
+  try {
+    emit('watch', await startWatch(props.game.watch))
+  } catch (e) {
+    watchError.value = e.status === 503 ? 'Aucun PC spectateur libre pour le moment, réessayez plus tard.' : e.message
+  } finally {
+    starting.value = false
+  }
+}
 
 const watchJSON = computed(() => JSON.stringify(props.game.watch))
 const copied = ref(false)
@@ -71,8 +87,9 @@ async function copyWatch() {
     </div>
 
     <footer class="game-actions">
-      <button class="primary" @click="emit('watch', game)">Regarder</button>
+      <button class="primary" :disabled="starting" @click="watchGame">{{ starting ? 'Demande…' : 'Regarder' }}</button>
       <button class="ghost" @click="copyWatch">{{ copied ? 'Copié ✓' : 'Copier pour l’agent' }}</button>
     </footer>
+    <p v-if="watchError" class="alert">{{ watchError }}</p>
   </article>
 </template>

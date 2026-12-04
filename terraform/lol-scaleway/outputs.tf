@@ -22,6 +22,12 @@ output "ssh" {
 }
 
 
+output "agent_token" {
+  description = "Windows agents' central_token for the relay API (central_url = url): terraform output -raw agent_token."
+  value       = random_password.agent_token.result
+  sensitive   = true
+}
+
 output "mtx_publish_bearer" {
   description = "Agents' OBS Bearer token for WHIP (mediamtx_bearer): terraform output -raw mtx_publish_bearer."
   value       = "agent:${random_password.mtx_publish.result}"

@@ -18,9 +18,9 @@ Regarder depuis un mobile une partie de League of Legends en cours : on choisit 
 |---|---|---|
 | [`docker-compose.yml`](docker-compose.yml) | Environnement local : MediaMTX + API + app web | fonctionne |
 | [`deploy/vps/`](deploy/vps/) | Production sur le VPS : Caddy partagé, API, MediaMTX | en ligne |
-| [`web/`](web/) | App mobile Vue 3 : recherche Riot ID, partie en cours, lecteur WebRTC (client WHEP minimal) | fonctionne ; « Regarder » ouvre le flux configuré, sans attribution d'agent |
-| [`agent/`](agent/) | Agent Windows en Go : client LoL (LCU) + OBS, UI et API locales ([README](agent/README.md)) | testé sous Linux avec un faux client LoL ; à valider sur Windows |
-| [`api/`](api/) | API relais en Go : Riot ID → compte → partie en cours (clé Riot côté serveur, cache) | recherche faite ; agents et sessions à faire |
+| [`web/`](web/) | App mobile Vue 3 : recherche Riot ID, partie en cours, lecteur WebRTC (client WHEP minimal) | fonctionne ; « Regarder » demande la partie à l'API, qui la confie à un agent libre, puis lit son flux |
+| [`agent/`](agent/) | Agent Windows en Go : client LoL (LCU) + OBS, UI et API locales ([README](agent/README.md)) | pris en main par l'API relais (`central_url`) ; lancement du spectateur à fiabiliser |
+| [`api/`](api/) | API relais en Go : Riot ID → compte → partie en cours (clé Riot côté serveur, cache) | recherche, relais agents/sessions (en mémoire : une seule réplique) |
 | [`tools/webrtccheck/`](tools/webrtccheck/) | Diagnostic sans OBS : publie un faux flux H264 (WHIP), le relit (WHEP) | `MTX_BEARER=agent:<mdp> go run ./tools/webrtccheck` (publie via Tailscale, lit en public) |
 | Infra | Terraform (Scaleway) puis Kubernetes pour API, front et MediaMTX | à faire |
 

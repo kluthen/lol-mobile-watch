@@ -1,0 +1,422 @@
+// Package relay matches viewers' watch requests with the Windows agents.
+//
+// Agents sit behind home routers, so they come to us: they report their status
+// (POST, every few seconds) and long-poll for commands (watch, stop). A viewer's
+// watch request picks a ready agent, or joins the session already streaming that
+// game. Viewers keep a session alive by asking for it; once nobody has for
+// ViewerTimeout, the agent is told to stop.
+//
+// Everything is in memory: one API replica only.
+package relay
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Session states.
+const (
+	Pending   = "pending"   // queued for the agent, not picked up yet
+	Starting  = "starting"  // the agent is launching the spectator and OBS
+	Streaming = "streaming" // OBS publishes to MediaMTX
+	Failed    = "error"
+	Ended     = "ended"
+)
+
+var (
+	ErrNoAgent = errors.New("aucun agent disponible pour le moment")
+	ErrInvalid = errors.New("requête invalide")
+	ErrUnknown = errors.New("session inconnue")
+)
+
+// Timings; the zero Config uses the defaults below.
+type Config struct {
+	AgentTimeout  time.Duration // agent offline after this long without a status
+	PickupTimeout time.Duration // a pending command not taken by then fails the session
+	StartTimeout  time.Duration // starting without streaming by then fails the session
+	ViewerTimeout time.Duration // no viewer asked for the session for this long: stop
+	MaxDuration   time.Duration // hard stop
+	Keep          time.Duration // ended/failed sessions stay readable this long
+	PollWait      time.Duration // long-poll duration
+	LostGrace     time.Duration // an agent may report no session this long after pickup
+}
+
+func (c *Config) defaults() {
+	def := func(d *time.Duration, v time.Duration) {
+		if *d == 0 {
+			*d = v
+		}
+	}
+	def(&c.AgentTimeout, 20*time.Second)
+	def(&c.PickupTimeout, 30*time.Second)
+	def(&c.StartTimeout, 3*time.Minute)
+	def(&c.ViewerTimeout, 60*time.Second)
+	def(&c.MaxDuration, 2*time.Hour)
+	def(&c.Keep, 10*time.Minute)
+	def(&c.PollWait, 25*time.Second)
+	def(&c.LostGrace, 15*time.Second)
+}
+
+// AgentStatus is the part of the agent's GET /api/status the relay uses.
+type AgentStatus struct {
+	Enabled bool `json:"enabled"`
+	Ready   bool `json:"ready"`
+	LoL     struct {
+		Available bool   `json:"available"`
+		Phase     string `json:"phase,omitempty"`
+	} `json:"lol"`
+	OBS struct {
+		Available bool `json:"available"`
+		Streaming bool `json:"streaming"`
+	} `json:"obs"`
+	Session *struct {
+		GameID     int64  `json:"game_id"`
+		StreamPath string `json:"stream_path"`
+		State      string `json:"state"`
+		Error      string `json:"error,omitempty"`
+	} `json:"session"`
+}
+
+// WatchRequest is what a viewer sends (the game card's "watch" object).
+type WatchRequest struct {
+	Platform      string `json:"platform"`
+	GameID        int64  `json:"game_id"`
+	EncryptionKey string `json:"encryption_key"`
+}
+
+var (
+	rePlatform = regexp.MustCompile(`^[A-Za-z]{2,4}[0-9]?$`)
+	reKey      = regexp.MustCompile(`^[A-Za-z0-9+/=]{8,256}$`)
+	reAgentID  = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+)
+
+func (r WatchRequest) validate() error {
+	switch {
+	case !rePlatform.MatchString(r.Platform):
+		return fmt.Errorf("%w: platform", ErrInvalid)
+	case r.GameID <= 0:
+		return fmt.Errorf("%w: game_id", ErrInvalid)
+	case !reKey.MatchString(r.EncryptionKey):
+		return fmt.Errorf("%w: encryption_key", ErrInvalid)
+	}
+	return nil
+}
+
+func ValidAgentID(id string) bool { return reAgentID.MatchString(id) }
+
+// Command is what an agent receives. Watch matches the agent's POST /api/watch body.
+type Command struct {
+	Type      string     `json:"type"` // watch | stop
+	SessionID string     `json:"session_id"`
+	Watch     *WatchArgs `json:"watch,omitempty"`
+	// stop: only if the agent's current session streams to this path.
+	StreamPath string `json:"stream_path,omitempty"`
+}
+
+type WatchArgs struct {
+	Platform      string `json:"platform"`
+	GameID        int64  `json:"game_id"`
+	EncryptionKey string `json:"encryption_key"`
+	StreamPath    string `json:"stream_path"`
+}
+
+// Session is what viewers see.
+type Session struct {
+	ID         string    `json:"id"`
+	Platform   string    `json:"platform"`
+	GameID     int64     `json:"game_id"`
+	StreamPath string    `json:"stream_path"`
+	State      string    `json:"state"`
+	Error      string    `json:"error,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+
+	agentID   string
+	key       string
+	pickedAt  time.Time
+	viewedAt  time.Time
+	endedAt   time.Time
+	streaming time.Time
+}
+
+func (s *Session) active() bool {
+	return s.State == Pending || s.State == Starting || s.State == Streaming
+}
+
+type agentEntry struct {
+	status  AgentStatus
+	seen    time.Time
+	queue   []Command
+	wake    chan struct{} // closed and replaced when queue gets a command
+	session string        // active session id, "" if none
+	orphan  string        // stream path we already asked it to stop (unknown session)
+}
+
+// rePath matches the stream paths the relay hands out (platform-game).
+var rePath = regexp.MustCompile(`^[a-z0-9]{2,5}-[0-9]+$`)
+
+type Hub struct {
+	cfg Config
+	log *slog.Logger
+	Now func() time.Time
+
+	mu       sync.Mutex
+	agents   map[string]*agentEntry
+	sessions map[string]*Session
+	byGame   map[string]string // platform/game -> active session id
+}
+
+func New(cfg Config, log *slog.Logger) *Hub {
+	cfg.defaults()
+	return &Hub{cfg: cfg, log: log, Now: time.Now,
+		agents: map[string]*agentEntry{}, sessions: map[string]*Session{}, byGame: map[string]string{}}
+}
+
+func gameKey(platform string, id int64) string {
+	return fmt.Sprintf("%s/%d", strings.ToLower(platform), id)
+}
+
+func newID() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (h *Hub) agent(id string) *agentEntry {
+	a := h.agents[id]
+	if a == nil {
+		a = &agentEntry{wake: make(chan struct{})}
+		h.agents[id] = a
+	}
+	return a
+}
+
+func (h *Hub) push(a *agentEntry, c Command) {
+	a.queue = append(a.queue, c)
+	close(a.wake)
+	a.wake = make(chan struct{})
+}
+
+func (h *Hub) online(a *agentEntry, now time.Time) bool { return now.Sub(a.seen) < h.cfg.AgentTimeout }
+
+// end moves an active session to Failed or Ended and tells its agent to stop.
+func (h *Hub) end(s *Session, state, msg string, now time.Time) {
+	if !s.active() {
+		return
+	}
+	s.State, s.Error, s.endedAt = state, msg, now
+	delete(h.byGame, gameKey(s.Platform, s.GameID))
+	if a := h.agents[s.agentID]; a != nil {
+		if a.session == s.ID {
+			a.session = ""
+		}
+		// Drop a watch still queued for it; otherwise ask the agent to stop it.
+		kept := a.queue[:0]
+		queued := false
+		for _, c := range a.queue {
+			if c.Type == "watch" && c.SessionID == s.ID {
+				queued = true
+				continue
+			}
+			kept = append(kept, c)
+		}
+		a.queue = kept
+		if !queued {
+			h.push(a, Command{Type: "stop", SessionID: s.ID, StreamPath: s.StreamPath})
+		}
+	}
+	h.log.Info("session terminée", "session", s.ID, "agent", s.agentID, "state", state, "reason", msg)
+}
+
+// sweep applies the timeouts. Caller holds mu.
+func (h *Hub) sweep(now time.Time) {
+	for id, s := range h.sessions {
+		if !s.active() {
+			if now.Sub(s.endedAt) > h.cfg.Keep {
+				delete(h.sessions, id)
+			}
+			continue
+		}
+		a := h.agents[s.agentID]
+		switch {
+		case a == nil || !h.online(a, now):
+			h.end(s, Failed, "l'agent ne répond plus", now)
+		case s.State == Pending && now.Sub(s.CreatedAt) > h.cfg.PickupTimeout:
+			h.end(s, Failed, "l'agent n'a pas pris la demande", now)
+		case s.State == Starting && now.Sub(s.pickedAt) > h.cfg.StartTimeout:
+			h.end(s, Failed, "le lancement a pris trop de temps", now)
+		case now.Sub(s.viewedAt) > h.cfg.ViewerTimeout:
+			h.end(s, Ended, "plus aucun spectateur", now)
+		case now.Sub(s.CreatedAt) > h.cfg.MaxDuration:
+			h.end(s, Ended, "durée maximale atteinte", now)
+		}
+	}
+}
+
+// Sweep applies the timeouts; call it periodically.
+func (h *Hub) Sweep() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.sweep(h.Now())
+}
+
+// Report records an agent's status and follows its session.
+func (h *Hub) Report(agentID string, st AgentStatus) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.Now()
+	a := h.agent(agentID)
+	if !h.online(a, now) {
+		h.log.Info("agent en ligne", "agent", agentID, "ready", st.Ready)
+	}
+	a.status, a.seen = st, now
+
+	s := h.sessions[a.session]
+	if s == nil || !s.active() {
+		// A relay stream we no longer know (API restarted): stop it once, nobody can find it.
+		if as := st.Session; a.session == "" && as != nil && rePath.MatchString(as.StreamPath) && a.orphan != as.StreamPath {
+			a.orphan = as.StreamPath
+			h.push(a, Command{Type: "stop", StreamPath: as.StreamPath})
+			h.log.Info("session orpheline arrêtée", "agent", agentID, "path", as.StreamPath)
+		}
+		h.sweep(now)
+		return
+	}
+	if s.State == Pending {
+		h.sweep(now)
+		return
+	}
+	switch as := st.Session; {
+	case as == nil || as.StreamPath != s.StreamPath:
+		if now.Sub(s.pickedAt) > h.cfg.LostGrace {
+			h.end(s, Failed, "la session s'est arrêtée sur l'agent", now)
+		}
+	case as.State == "error":
+		h.end(s, Failed, as.Error, now)
+	case as.State == "streaming":
+		if s.State != Streaming {
+			s.State, s.streaming = Streaming, now
+			h.log.Info("session en direct", "session", s.ID, "agent", agentID, "path", s.StreamPath)
+		}
+	}
+	h.sweep(now)
+}
+
+// Poll waits for the agent's next command, up to the poll duration or ctx's end.
+// nil, nil means nothing to do.
+func (h *Hub) Poll(ctx context.Context, agentID string) (*Command, error) {
+	ctx, cancel := context.WithTimeout(ctx, h.cfg.PollWait)
+	defer cancel()
+	for {
+		h.mu.Lock()
+		now := h.Now()
+		a := h.agent(agentID)
+		a.seen = now
+		if len(a.queue) > 0 {
+			c := a.queue[0]
+			a.queue = a.queue[1:]
+			if s := h.sessions[c.SessionID]; c.Type == "watch" && s != nil && s.State == Pending {
+				s.State, s.pickedAt = Starting, now
+			}
+			h.mu.Unlock()
+			return &c, nil
+		}
+		wake := a.wake
+		h.mu.Unlock()
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			return nil, nil
+		}
+	}
+}
+
+// Watch joins the active session for this game, or starts one on a ready agent.
+func (h *Hub) Watch(r WatchRequest) (Session, error) {
+	if err := r.validate(); err != nil {
+		return Session{}, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.Now()
+	h.sweep(now)
+
+	gk := gameKey(r.Platform, r.GameID)
+	if s := h.sessions[h.byGame[gk]]; s != nil && s.active() {
+		s.viewedAt = now
+		return *s, nil
+	}
+
+	// Ready agents, least recently used first would need history: sorted by id for now.
+	var ids []string
+	for id, a := range h.agents {
+		if h.online(a, now) && a.status.Ready && a.session == "" && len(a.queue) == 0 {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return Session{}, ErrNoAgent
+	}
+	sort.Strings(ids)
+	agentID := ids[0]
+
+	s := &Session{
+		ID: newID(), Platform: strings.ToUpper(r.Platform), GameID: r.GameID,
+		StreamPath: fmt.Sprintf("%s-%d", strings.ToLower(r.Platform), r.GameID),
+		State:      Pending, CreatedAt: now, agentID: agentID, key: r.EncryptionKey, viewedAt: now,
+	}
+	h.sessions[s.ID], h.byGame[gk] = s, s.ID
+	a := h.agents[agentID]
+	a.session = s.ID
+	h.push(a, Command{Type: "watch", SessionID: s.ID, Watch: &WatchArgs{
+		Platform: s.Platform, GameID: s.GameID, EncryptionKey: r.EncryptionKey, StreamPath: s.StreamPath,
+	}})
+	h.log.Info("session créée", "session", s.ID, "agent", agentID, "game", gk, "path", s.StreamPath)
+	return *s, nil
+}
+
+// Get returns a session and counts the call as a viewer being there.
+func (h *Hub) Get(id string) (Session, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.Now()
+	h.sweep(now)
+	s := h.sessions[id]
+	if s == nil {
+		return Session{}, ErrUnknown
+	}
+	if s.active() {
+		s.viewedAt = now
+	}
+	return *s, nil
+}
+
+// Availability counts online agents and those ready for a new session.
+type Availability struct {
+	Online int `json:"online"`
+	Ready  int `json:"ready"`
+}
+
+func (h *Hub) Available() Availability {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.Now()
+	var av Availability
+	for _, a := range h.agents {
+		if h.online(a, now) {
+			av.Online++
+			if a.status.Ready && a.session == "" && len(a.queue) == 0 {
+				av.Ready++
+			}
+		}
+	}
+	return av
+}

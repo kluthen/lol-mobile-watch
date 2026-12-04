@@ -1,14 +1,22 @@
 // Relay API calls (served under /api by the same origin: Vite proxy in dev, nginx in prod).
 
-async function request(path) {
+async function request(path, { method = 'GET', body } = {}) {
   let res
   try {
-    res = await fetch(path, { headers: { Accept: 'application/json' } })
+    res = await fetch(path, {
+      method,
+      headers: { Accept: 'application/json', ...(body && { 'Content-Type': 'application/json' }) },
+      body: body && JSON.stringify(body),
+    })
   } catch {
     throw new Error('API injoignable')
   }
   const data = await res.json().catch(() => null)
-  if (!res.ok) throw new Error(data?.error || `Erreur HTTP ${res.status}`)
+  if (!res.ok) {
+    const err = new Error(data?.error || `Erreur HTTP ${res.status}`)
+    err.status = res.status
+    throw err
+  }
   return data
 }
 
@@ -24,4 +32,20 @@ export function parseRiotId(riotId) {
 export function findPlayer(platform, gameName, tagLine) {
   const p = encodeURIComponent
   return request(`/api/players/${p(platform)}/${p(gameName)}/${p(tagLine)}`)
+}
+
+// Asks the relay for a stream of this game (game.watch): joins the session already running
+// for it, or has a free Windows agent start one. Returns the session ({id, stream_path, state…}).
+export function startWatch(watch) {
+  return request('/api/watch', { method: 'POST', body: watch })
+}
+
+// Session progress; calling it also tells the relay someone is still watching.
+export function getSession(id) {
+  return request(`/api/sessions/${encodeURIComponent(id)}`)
+}
+
+// {online, ready}: Windows agents connected, and free for a new game.
+export function agentAvailability() {
+  return request('/api/agents')
 }

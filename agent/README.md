@@ -33,7 +33,7 @@ ou `-config <fichier>`.
 | `mediamtx_url` / `mediamtx_bearer` | `http://100.126.172.117:8889` / vide | cible WHIP `<url>/<path>/whip` (VPS : **via Tailscale uniquement**) ; jeton `agent:<mot de passe>` (sur le VPS : `MTX_AUTHINTERNALUSERS_0_PASS` dans `~/lol-mobile-watch/.env`) |
 | `mediamtx_public_url` | `https://lol.upsilon-hub.com/mtx` | URL de lecture affichée (`<url>/<path>/whep`) ; vide = `mediamtx_url` |
 | `stream_path` | `agent_id` | chemin MediaMTX |
-| `central_url` / `enrollment_token` | vide | service central (pas encore implémenté) |
+| `central_url` / `central_token` | vide | API relais (ex. `https://lol.upsilon-hub.com`) et son jeton d'agents (`AGENT_TOKEN`) : l'agent y envoie son statut toutes les 3 s et y attend ses commandes (`watch`, `stop`) ; vide = API locale seulement |
 
 L'état on/off est mémorisé dans `state.json` à côté de la config (désactivé au premier lancement).
 

@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/kluthen/lol-mobile-watch/api/internal/relay"
 	"github.com/kluthen/lol-mobile-watch/api/internal/riot"
 )
 
@@ -19,14 +21,100 @@ type Riot interface {
 	ActiveGame(ctx context.Context, platform, puuid string) (riot.Game, error)
 }
 
-type Server struct{ Riot Riot }
+type Server struct {
+	Riot  Riot
+	Relay *relay.Hub
+	// Shared secret of the Windows agents (Authorization: Bearer). Empty: agent routes refuse all.
+	AgentToken string
+}
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET /api/platforms", s.platforms)
 	mux.HandleFunc("GET /api/players/{platform}/{gameName}/{tagLine}", s.player)
+
+	// Viewers.
+	mux.HandleFunc("GET /api/agents", s.agents)
+	mux.HandleFunc("POST /api/watch", s.watch)
+	mux.HandleFunc("GET /api/sessions/{id}", s.session)
+
+	// Windows agents (X-Agent-ID + bearer token).
+	mux.HandleFunc("POST /api/agent/status", s.agentAuth(s.agentStatus))
+	mux.HandleFunc("GET /api/agent/commands", s.agentAuth(s.agentCommands))
 	return mux
+}
+
+// --- relay: viewers ---
+
+func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.Relay.Available())
+}
+
+func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
+	var req relay.WatchRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	if err := dec.Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, "attendu: le champ watch de la partie")
+		return
+	}
+	sess, err := s.Relay.Watch(req)
+	switch {
+	case errors.Is(err, relay.ErrInvalid):
+		writeErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, relay.ErrNoAgent):
+		writeErr(w, http.StatusServiceUnavailable, err.Error())
+	case err != nil:
+		writeErr(w, http.StatusInternalServerError, err.Error())
+	default:
+		writeJSON(w, http.StatusOK, sess)
+	}
+}
+
+func (s *Server) session(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.Relay.Get(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, sess)
+}
+
+// --- relay: agents ---
+
+func (s *Server) agentAuth(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if s.AgentToken == "" || !ok || subtle.ConstantTimeCompare([]byte(got), []byte(s.AgentToken)) != 1 {
+			writeErr(w, http.StatusUnauthorized, "jeton d'agent invalide")
+			return
+		}
+		id := r.Header.Get("X-Agent-ID")
+		if !relay.ValidAgentID(id) {
+			writeErr(w, http.StatusBadRequest, "X-Agent-ID invalide")
+			return
+		}
+		next(w, r, id)
+	}
+}
+
+func (s *Server) agentStatus(w http.ResponseWriter, r *http.Request, id string) {
+	var st relay.AgentStatus
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&st); err != nil {
+		writeErr(w, http.StatusBadRequest, "statut illisible")
+		return
+	}
+	s.Relay.Report(id, st)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) agentCommands(w http.ResponseWriter, r *http.Request, id string) {
+	cmd, err := s.Relay.Poll(r.Context(), id)
+	if err != nil || cmd == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, cmd)
 }
 
 // --- response shapes (snake_case, decoupled from Riot's) ---

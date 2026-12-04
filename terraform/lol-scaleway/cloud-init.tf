@@ -7,13 +7,19 @@
 # stays. A new image version does not, nor a new Riot key: deploy/scaleway/send-riot-key.sh adds
 # RIOT_API to /opt/lol/.env over SSH.
 #
-# The secret in user_data (MediaMTX publish password) also
-# lives in the Terraform state (local, gitignored) and in the VM's metadata. Scaleway serves
+# The secrets in user_data (MediaMTX publish password, agents' token) also
+# live in the Terraform state (local, gitignored) and in the VM's metadata. Scaleway serves
 # user_data only to privileged source ports, which Docker lets containers use: an iptables rule
 # drops container traffic to the metadata service (until the next reboot).
 
 resource "random_password" "mtx_publish" {
   length  = 32
+  special = false
+}
+
+# Shared secret of the Windows agents on the relay API (agent config: central_token).
+resource "random_password" "agent_token" {
+  length  = 40
   special = false
 }
 
@@ -25,6 +31,7 @@ locals {
     PUBLIC_IP    = scaleway_instance_ip.public.address
 
     MTX_PUBLISH_PASS = random_password.mtx_publish.result
+    AGENT_TOKEN      = random_password.agent_token.result
   }
 
   cloud_config = {

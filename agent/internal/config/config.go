@@ -36,9 +36,10 @@ type Config struct {
 	MediaMTXBearer    string `json:"mediamtx_bearer"`
 	StreamPath        string `json:"stream_path"` // empty = agent_id
 
-	// Central service (not implemented yet).
-	CentralURL      string `json:"central_url"`
-	EnrollmentToken string `json:"enrollment_token"`
+	// Relay API the agent takes commands from (e.g. https://lol.upsilon-hub.com) and its
+	// agents' token (AGENT_TOKEN on the API). Empty URL: local API only.
+	CentralURL   string `json:"central_url"`
+	CentralToken string `json:"central_token"`
 
 	path string
 }

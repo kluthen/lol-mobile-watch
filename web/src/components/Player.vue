@@ -2,8 +2,13 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { WhepClient, StreamOfflineError } from '../whep.js'
 import { config } from '../config.js'
+import { getSession } from '../api.js'
 
-const props = defineProps({ initialPath: { type: String, default: '' } })
+const props = defineProps({
+  initialPath: { type: String, default: '' },
+  // Relay session behind this stream ("Watch"): followed for its progress, and kept alive.
+  sessionId: { type: String, default: '' },
+})
 const emit = defineEmits(['back'])
 
 const params = new URLSearchParams(location.search)
@@ -27,7 +32,39 @@ let stopped = false
 
 const whepUrl = computed(() => `${server.replace(/\/$/, '')}/${path.value}/whep`)
 
-const label = computed(() => ({
+// --- relay session ---
+const session = ref(null)
+let sessionTimer = null
+const sessionOver = computed(() => ['error', 'ended'].includes(session.value?.state))
+
+async function followSession() {
+  clearTimeout(sessionTimer)
+  if (!props.sessionId || stopped) return
+  try {
+    session.value = await getSession(props.sessionId)
+  } catch (e) {
+    session.value = { state: 'error', error: e.status === 404 ? 'session expirée' : e.message }
+  }
+  if (sessionOver.value) {
+    clearTimeout(retryTimer) // the stream will not come (back)
+    return
+  }
+  // While playing, asking now and then is what keeps the session alive on the relay.
+  sessionTimer = setTimeout(followSession, status.value === 'playing' ? 15000 : 3000)
+}
+
+const sessionLabel = computed(() => {
+  const s = session.value
+  if (!s) return ''
+  return {
+    pending: 'Demande envoyée au PC spectateur…',
+    starting: 'Le PC spectateur lance la partie… (jusqu’à une minute)',
+    error: `Échec : ${s.error || 'erreur inconnue'}`,
+    ended: `Session terminée${s.error ? ' : ' + s.error : ''}`,
+  }[s.state] || ''
+})
+
+const playerLabel = computed(() => ({
   idle: 'En attente',
   connecting: 'Connexion…',
   playing: 'En direct',
@@ -36,12 +73,14 @@ const label = computed(() => ({
   error: errorMsg.value || 'Erreur',
 })[status.value])
 
+const label = computed(() => (status.value !== 'playing' && sessionLabel.value) || playerLabel.value)
+
 function safeGet(k) { try { return localStorage.getItem(k) } catch { return null } }
 function safeSet(k, v) { try { localStorage.setItem(k, v) } catch {} }
 
 function scheduleRetry(ms = 2000) {
   clearTimeout(retryTimer)
-  if (!stopped) retryTimer = setTimeout(connect, ms)
+  if (!stopped && !sessionOver.value) retryTimer = setTimeout(connect, ms)
 }
 
 async function connect() {
@@ -107,13 +146,16 @@ function changePath() {
 watch(path, (p) => { safeSet(LS_KEY, p); connect() })
 
 function onVisibility() {
-  // Mobile browsers kill connections in background; reconnect on return.
-  if (document.visibilityState === 'visible' && status.value !== 'playing') connect()
+  // Mobile browsers kill connections and throttle timers in background: catch up on return.
+  if (document.visibilityState !== 'visible') return
+  followSession()
+  if (status.value !== 'playing' && !sessionOver.value) connect()
 }
 
 onMounted(() => {
   document.addEventListener('visibilitychange', onVisibility)
   connect()
+  followSession()
   poke()
 })
 
@@ -121,6 +163,7 @@ onBeforeUnmount(() => {
   stopped = true
   clearTimeout(retryTimer)
   clearTimeout(hideTimer)
+  clearTimeout(sessionTimer)
   document.removeEventListener('visibilitychange', onVisibility)
   client?.stop()
 })
@@ -131,7 +174,7 @@ onBeforeUnmount(() => {
     <video ref="video" autoplay playsinline muted />
 
     <div v-if="status !== 'playing'" class="overlay">
-      <div class="spinner" v-if="['connecting', 'offline', 'lost'].includes(status)" />
+      <div class="spinner" v-if="['connecting', 'offline', 'lost'].includes(status) && !sessionOver" />
       <p>{{ label }}</p>
       <small>{{ whepUrl }}</small>
     </div>

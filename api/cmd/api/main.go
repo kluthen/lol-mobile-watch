@@ -1,6 +1,7 @@
 // Command api is the relay API (for now: Riot lookups for the mobile app).
 //
-// Env: RIOT_API (required), LISTEN (default :8091).
+// Env: RIOT_API (required), LISTEN (default :8091), AGENT_TOKEN (Windows agents' shared
+// secret; empty: no agent can connect).
 // For local dev, a .env file in the working directory or its parent is loaded
 // (existing environment variables win).
 package main
@@ -18,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kluthen/lol-mobile-watch/api/internal/relay"
 	"github.com/kluthen/lol-mobile-watch/api/internal/riot"
 	"github.com/kluthen/lol-mobile-watch/api/internal/server"
 )
@@ -40,13 +42,31 @@ func main() {
 		listen = ":8091"
 	}
 
+	agentToken := os.Getenv("AGENT_TOKEN")
+	if agentToken == "" {
+		log.Warn("AGENT_TOKEN vide: aucun agent Windows ne peut se connecter")
+	}
+	hub := relay.New(relay.Config{}, log)
+
 	srv := &http.Server{
 		Addr:              listen,
-		Handler:           logRequests(log, (&server.Server{Riot: riot.New(key)}).Handler()),
+		Handler:           logRequests(log, (&server.Server{Riot: riot.New(key), Relay: hub, AgentToken: agentToken}).Handler()),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				hub.Sweep()
+			}
+		}
+	}()
 	go func() {
 		<-ctx.Done()
 		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -97,7 +117,9 @@ func logRequests(log *slog.Logger, next http.Handler) http.Handler {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, code: 200}
 		next.ServeHTTP(sw, r)
-		if r.URL.Path != "/healthz" {
+		// Agents poll and report all the time: log only their failures.
+		quiet := r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/api/agent/") && sw.code < 400
+		if !quiet {
 			log.Info("http", "method", r.Method, "path", r.URL.Path, "status", sw.code, "ms", time.Since(start).Milliseconds())
 		}
 	})
