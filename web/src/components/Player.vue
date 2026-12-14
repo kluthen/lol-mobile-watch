@@ -9,6 +9,8 @@ const props = defineProps({
   initialPath: { type: String, default: '' },
   // Relay session behind this stream ("Watch"): followed for its progress, and kept alive.
   sessionId: { type: String, default: '' },
+  // Relay chosen for that session; wins over the settings below.
+  relayUrl: { type: String, default: '' },
   // The game (participants), for choosing whom the camera follows.
   game: { type: Object, default: null },
 })
@@ -17,8 +19,9 @@ const emit = defineEmits(['back'])
 const params = new URLSearchParams(location.search)
 const LS_KEY = 'screen-viewer:path'
 
-// MediaMTX: ?server=http://host:8889, else /config.json, else this host on :8889.
-const server = params.get('server') || config.mediamtx_url
+// MediaMTX: the session's relay, else ?server=http://host:8889, else /config.json, else this
+// host on :8889.
+const server = props.relayUrl || params.get('server') || config.mediamtx_url
 const path = ref(props.initialPath || params.get('path') || safeGet(LS_KEY) || 'live')
 
 const video = ref(null)

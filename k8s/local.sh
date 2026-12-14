@@ -26,6 +26,7 @@ k -n lol create secret generic mediamtx --dry-run=client -o yaml \
   --from-literal=publish-pass=local-test | k apply -f -
 for f in k8s/*.yaml; do k apply -f "$f"; done
 k -n lol set env deployment/mediamtx -c public-ip IP_TYPE=InternalIP
+k -n lol set env deployment/api RELAY_ADDRESS_TYPE=InternalIP
 for app in api web; do
   k -n lol set image "deployment/$app" "$app=${image[$app]}"
 done

@@ -1,5 +1,5 @@
-# Two relays, one per worker (needs node_count = 2). Each only knows its own streams: OBS and
-# the viewer of a session must use the same one. The API does not pick a relay yet.
+# Two relays, one per worker (needs node_count = 2). Each only knows its own streams: the API
+# picks one per session and gives its address to the agent and to the viewers.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

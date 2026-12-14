@@ -34,6 +34,7 @@ const (
 
 var (
 	ErrNoAgent = errors.New("aucun agent disponible pour le moment")
+	ErrNoRelay = errors.New("tous les relais vidéo sont occupés, réessayez dans un instant")
 	ErrInvalid = errors.New("requête invalide")
 	ErrUnknown = errors.New("session inconnue")
 	ErrEnded   = errors.New("session terminée")
@@ -52,6 +53,12 @@ type Config struct {
 	PollEvery     time.Duration // with a Store: how often a long-poll looks for a command
 
 	Store Store // nil: state in memory
+
+	// Relays lists the URLs of the video relays that can take a stream. It is called with
+	// the state locked, so it must answer from memory. nil: no choice, the agents and the
+	// viewers use their own configuration.
+	Relays        func() []string
+	RelayCapacity int // streams per relay, default 1
 }
 
 func (c *Config) defaults() {
@@ -69,6 +76,9 @@ func (c *Config) defaults() {
 	def(&c.PollWait, 25*time.Second)
 	def(&c.LostGrace, 15*time.Second)
 	def(&c.PollEvery, 500*time.Millisecond)
+	if c.RelayCapacity <= 0 {
+		c.RelayCapacity = 1
+	}
 }
 
 // AgentStatus is the part of the agent's GET /api/status the relay uses.
@@ -160,6 +170,7 @@ type WatchArgs struct {
 	GameID        int64   `json:"game_id"`
 	EncryptionKey string  `json:"encryption_key"`
 	StreamPath    string  `json:"stream_path"`
+	MediaMTXURL   string  `json:"mediamtx_url,omitempty"` // relay to publish to
 	Follow        *Target `json:"follow,omitempty"`
 }
 
@@ -169,6 +180,7 @@ type Session struct {
 	Platform   string    `json:"platform"`
 	GameID     int64     `json:"game_id"`
 	StreamPath string    `json:"stream_path"`
+	RelayURL   string    `json:"relay_url,omitempty"` // where viewers read the stream
 	State      string    `json:"state"`
 	Error      string    `json:"error,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
@@ -436,10 +448,15 @@ func (h *Hub) watch(r WatchRequest) (Session, error) {
 	}
 	sort.Strings(ids)
 	agentID := ids[0]
+	relayURL, err := h.pickRelay()
+	if err != nil {
+		return Session{}, err
+	}
 
 	s := &Session{
 		ID: newID(), Platform: strings.ToUpper(r.Platform), GameID: r.GameID,
 		StreamPath: fmt.Sprintf("%s-%d", strings.ToLower(r.Platform), r.GameID),
+		RelayURL:   relayURL,
 		State:      Pending, CreatedAt: now, agentID: agentID, key: r.EncryptionKey, viewedAt: now,
 		Follow: r.Follow,
 	}
@@ -448,10 +465,33 @@ func (h *Hub) watch(r WatchRequest) (Session, error) {
 	a.session = s.ID
 	h.push(a, Command{Type: "watch", SessionID: s.ID, Watch: &WatchArgs{
 		Platform: s.Platform, GameID: s.GameID, EncryptionKey: r.EncryptionKey, StreamPath: s.StreamPath,
-		Follow: r.Follow,
+		MediaMTXURL: relayURL, Follow: r.Follow,
 	}})
-	h.log.Info("session créée", "session", s.ID, "agent", agentID, "game", gk, "path", s.StreamPath)
+	h.log.Info("session créée", "session", s.ID, "agent", agentID, "game", gk, "path", s.StreamPath, "relay", relayURL)
 	return *s, nil
+}
+
+// pickRelay returns the relay with the fewest streams among those with room. Caller holds mu.
+func (h *Hub) pickRelay() (string, error) {
+	if h.cfg.Relays == nil {
+		return "", nil
+	}
+	load := map[string]int{}
+	for _, s := range h.sessions {
+		if s.active() {
+			load[s.RelayURL]++
+		}
+	}
+	best := ""
+	for _, r := range h.cfg.Relays() {
+		if load[r] < h.cfg.RelayCapacity && (best == "" || load[r] < load[best]) {
+			best = r
+		}
+	}
+	if best == "" {
+		return "", ErrNoRelay
+	}
+	return best, nil
 }
 
 // Follow points the session's camera at t: whoever asks last wins.

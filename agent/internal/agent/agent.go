@@ -76,6 +76,9 @@ type WatchRequest struct {
 	GameID        int64  `json:"game_id"`        // spectator-v5 gameId
 	EncryptionKey string `json:"encryption_key"` // spectator-v5 observers.encryptionKey
 	StreamPath    string `json:"stream_path,omitempty"`
+	// Relay chosen by the central API for this session, instead of the configured one. Never
+	// read from a request body: the publish password goes to it.
+	MediaMTXURL string `json:"-"`
 	// Player the camera follows once the game has loaded (optional).
 	Follow *replay.Target `json:"follow,omitempty"`
 }
@@ -306,12 +309,15 @@ func (a *Agent) SetEnabled(ctx context.Context, on bool) error {
 	return a.opts.SaveEnabled(on)
 }
 
-func (a *Agent) streamURLs(path string) (whip, whep string) {
-	pub := a.opts.MediaMTXPublicURL
+func (a *Agent) streamURLs(relay, path string) (whip, whep string) {
+	in, pub := a.opts.MediaMTXURL, a.opts.MediaMTXPublicURL
 	if pub == "" {
-		pub = a.opts.MediaMTXURL
+		pub = in
 	}
-	return strings.TrimRight(a.opts.MediaMTXURL, "/") + "/" + path + "/whip",
+	if relay != "" { // the relay is published to and read from at the same address
+		in, pub = relay, relay
+	}
+	return strings.TrimRight(in, "/") + "/" + path + "/whip",
 		strings.TrimRight(pub, "/") + "/" + path + "/whep"
 }
 
@@ -338,7 +344,7 @@ func (a *Agent) Watch(ctx context.Context, r WatchRequest) (*Session, error) {
 	if path == "" {
 		path = a.opts.DefaultPath
 	}
-	whip, whep := a.streamURLs(path)
+	whip, whep := a.streamURLs(r.MediaMTXURL, path)
 	s := &Session{
 		Platform: strings.ToUpper(r.Platform), GameID: r.GameID, StreamPath: path,
 		WHIPURL: whip, WHEPURL: whep, State: "starting", StartedAt: time.Now(), Follow: r.Follow,

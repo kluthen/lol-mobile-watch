@@ -3,6 +3,11 @@
 // Env: RIOT_API (required), LISTEN (default :8091), AGENT_TOKEN (Windows agents' shared
 // secret; empty: no agent can connect), DATABASE_URL (PostgreSQL holding the relay state,
 // needed with several replicas; empty: in memory).
+//
+// Video relays, chosen per session (none set: agents and viewers use their own setting):
+// RELAY_DISCOVERY=kubernetes (ready pods matching RELAY_SELECTOR, reached on their node's
+// RELAY_ADDRESS_TYPE and port 8889) or RELAYS (comma-separated URLs). RELAY_CAPACITY is the
+// number of streams per relay (default 1).
 // For local dev, a .env file in the working directory or its parent is loaded
 // (existing environment variables win).
 package main
@@ -16,10 +21,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/kluthen/lol-mobile-watch/api/internal/discovery"
 	"github.com/kluthen/lol-mobile-watch/api/internal/relay"
 	"github.com/kluthen/lol-mobile-watch/api/internal/riot"
 	"github.com/kluthen/lol-mobile-watch/api/internal/server"
@@ -60,6 +68,23 @@ func main() {
 		cfg.Store = db
 		log.Info("état du relais partagé dans PostgreSQL")
 	}
+	cfg.RelayCapacity, _ = strconv.Atoi(os.Getenv("RELAY_CAPACITY"))
+	var kube *discovery.Kubernetes
+	switch {
+	case os.Getenv("RELAY_DISCOVERY") == "kubernetes":
+		k, err := discovery.InCluster()
+		if err != nil {
+			log.Error("découverte des relais", "err", err)
+			os.Exit(1)
+		}
+		k.Selector = envOr("RELAY_SELECTOR", "app=mediamtx")
+		k.Address = envOr("RELAY_ADDRESS_TYPE", "ExternalIP")
+		k.Port = "8889"
+		kube, cfg.Relays = k, k.List
+	case os.Getenv("RELAYS") != "":
+		list := strings.Split(os.Getenv("RELAYS"), ",")
+		cfg.Relays = func() []string { return list }
+	}
 	hub := relay.New(cfg, log)
 
 	srv := &http.Server{
@@ -81,6 +106,9 @@ func main() {
 			}
 		}
 	}()
+	if kube != nil {
+		go refreshRelays(ctx, kube, log)
+	}
 	go func() {
 		<-ctx.Done()
 		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -92,6 +120,33 @@ func main() {
 		log.Error("arrêt", "err", err)
 		os.Exit(1)
 	}
+}
+
+// refreshRelays keeps the relay list up to date (scaling, redeployments).
+func refreshRelays(ctx context.Context, k *discovery.Kubernetes, log *slog.Logger) {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	var last []string
+	for {
+		if err := k.Refresh(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("découverte des relais", "err", err)
+		} else if now := k.List(); !slices.Equal(now, last) {
+			log.Info("relais disponibles", "relais", now)
+			last = now
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func envOr(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
 }
 
 // loadDotEnv sets KEY=VALUE pairs from path without overriding the environment.

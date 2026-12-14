@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -44,11 +45,23 @@ type Agent interface {
 
 // Command mirrors the relay's command.
 type Command struct {
-	Type       string              `json:"type"` // watch | follow | stop
-	SessionID  string              `json:"session_id"`
-	Watch      *agent.WatchRequest `json:"watch,omitempty"`
-	Follow     *replay.Target      `json:"follow,omitempty"`
-	StreamPath string              `json:"stream_path,omitempty"` // follow, stop: only this session
+	Type       string         `json:"type"` // watch | follow | stop
+	SessionID  string         `json:"session_id"`
+	Watch      *WatchCommand  `json:"watch,omitempty"`
+	Follow     *replay.Target `json:"follow,omitempty"`
+	StreamPath string         `json:"stream_path,omitempty"` // follow, stop: only this session
+}
+
+// WatchCommand is the agent's watch request plus the relay the API chose ("" if it does not).
+type WatchCommand struct {
+	agent.WatchRequest
+	MediaMTXURL string `json:"mediamtx_url,omitempty"`
+}
+
+func validRelay(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil &&
+		u.RawQuery == "" && u.Fragment == ""
 }
 
 // Run reports status and runs commands until ctx is done. Without a URL it only logs.
@@ -136,8 +149,15 @@ func (c *client) handle(ctx context.Context, cmd Command) {
 		if cmd.Watch == nil {
 			return
 		}
-		req := *cmd.Watch
-		c.log.Info("commande watch", "session", cmd.SessionID, "platform", req.Platform, "game", req.GameID, "path", req.StreamPath)
+		req := cmd.Watch.WatchRequest
+		if relay := cmd.Watch.MediaMTXURL; relay != "" {
+			if !validRelay(relay) {
+				c.log.Warn("adresse de relais refusée", "session", cmd.SessionID)
+				return
+			}
+			req.MediaMTXURL = relay
+		}
+		c.log.Info("commande watch", "session", cmd.SessionID, "platform", req.Platform, "game", req.GameID, "path", req.StreamPath, "relay", req.MediaMTXURL)
 		// Watch blocks until the stream runs (or fails): keep polling meanwhile, so a stop can come.
 		go func() {
 			if _, err := c.a.Watch(ctx, req); err != nil {

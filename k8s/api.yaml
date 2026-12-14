@@ -1,5 +1,54 @@
 # Relay API. The replicas share agents and sessions through PostgreSQL (DATABASE_URL in the
 # "api" Secret); without it each one would answer from its own memory.
+# Each new session gets a free relay: the API lists the ready mediamtx pods and their node's IP.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: api
+  namespace: lol
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: api-list-relays
+  namespace: lol
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: api-list-relays
+  namespace: lol
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: api-list-relays
+subjects:
+  - {kind: ServiceAccount, name: api, namespace: lol}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: lol-api-read-node
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: lol-api-read-node
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: lol-api-read-node
+subjects:
+  - {kind: ServiceAccount, name: api, namespace: lol}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -14,12 +63,16 @@ spec:
       labels: {app: api}
     spec:
       imagePullSecrets: [{name: registry}]
-      automountServiceAccountToken: false
+      serviceAccountName: api
       containers:
         - name: api
           image: rg.fr-par.scw.cloud/lol-watch-bastien-gabien-clement/lmw-api:tp1
           ports:
             - {name: http, containerPort: 8091}
+          env:
+            - {name: RELAY_DISCOVERY, value: kubernetes}
+            - {name: RELAY_ADDRESS_TYPE, value: ExternalIP} # local.sh sets InternalIP
+            - {name: RELAY_CAPACITY, value: "1"} # one stream per relay
           envFrom:
             - secretRef: {name: api}
           resources:

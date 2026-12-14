@@ -68,7 +68,7 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, relay.ErrInvalid):
 		writeErr(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, relay.ErrNoAgent), errors.Is(err, relay.ErrStore):
+	case errors.Is(err, relay.ErrNoAgent), errors.Is(err, relay.ErrNoRelay), errors.Is(err, relay.ErrStore):
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
 	case err != nil:
 		writeErr(w, http.StatusInternalServerError, err.Error())
