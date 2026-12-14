@@ -2,7 +2,7 @@
 # Prometheus, Grafana and the adapter on the current context (or the one given), after the
 # application is deployed.
 #   ./install.sh [context]
-#   kubectl -n obs port-forward svc/mon-grafana 3000:80   # user admin, password:
+#   http://<worker IP>:30030   # user admin, password:
 #   kubectl -n obs get secret mon-grafana -o jsonpath='{.data.admin-password}' | base64 -d
 set -euo pipefail
 cd "$(dirname "$0")"

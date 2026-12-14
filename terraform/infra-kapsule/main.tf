@@ -13,11 +13,12 @@ resource "scaleway_k8s_cluster" "lol" {
 }
 
 resource "scaleway_k8s_pool" "workers" {
-  cluster_id  = scaleway_k8s_cluster.lol.id
-  name        = "workers"
-  node_type   = "DEV1-M"
-  size        = var.node_count
-  autoscaling = false
+  cluster_id        = scaleway_k8s_cluster.lol.id
+  name              = "workers"
+  node_type         = "DEV1-M"
+  size              = var.node_count
+  autoscaling       = false
+  security_group_id = scaleway_instance_security_group.workers.id
   # Local disk: our key has no Block Storage rights.
   root_volume_type       = "l_ssd"
   root_volume_size_in_gb = 40

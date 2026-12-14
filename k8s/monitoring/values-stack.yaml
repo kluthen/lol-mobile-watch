@@ -12,6 +12,8 @@ prometheus:
       requests: {cpu: 100m, memory: 300Mi}
       limits: {memory: 700Mi}
 grafana:
+  # Open to the internet over plain HTTP (login required): the cluster lives a few hours.
+  service: {type: NodePort, nodePort: 30030}
   resources:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {memory: 384Mi}
