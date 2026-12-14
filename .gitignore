@@ -6,3 +6,4 @@ dist/
 *.tfstate.*
 terraform.tfvars
 tfplan
+kubeconfig

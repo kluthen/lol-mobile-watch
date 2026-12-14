@@ -1,0 +1,4 @@
+equipe = "equipe-x"
+
+# version_k8s = "1.37.4"
+# node_count  = 2   # for the two MediaMTX relays
