@@ -20,7 +20,6 @@ type Config struct {
 	// League of Legends install dir (holds the "lockfile"). Empty = auto-detect.
 	LoLDir string `json:"lol_dir"`
 	// Spectator endpoint; {platform} is replaced by the lowercase platform (euw1…).
-	SpectatorHost string `json:"spectator_host"`
 
 	// obs-websocket v5 (OBS ≥ 28, Tools → WebSocket Server Settings).
 	OBSURL      string `json:"obs_ws_url"`
@@ -49,7 +48,6 @@ func Defaults() Config {
 	return Config{
 		Listen:            "127.0.0.1:8765",
 		AgentID:           sanitizeID(host),
-		SpectatorHost:     "spectator.{platform}.lol.pvp.net:8080",
 		OBSURL:            "ws://127.0.0.1:4455",
 		OBSScene:          "Spectateur",
 		MediaMTXURL:       "http://100.126.172.117:8889",

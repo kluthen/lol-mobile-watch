@@ -16,6 +16,7 @@ const dirLayout = "2006-01-02T15-04-05"
 
 var markers = []struct{ text, reason string }{
 	{"download disabled due to errors fetching data chunks", "le serveur spectateur n'a pas fourni la partie (errors fetching data chunks)"},
+	{"Replay grid connection failed", "connexion au serveur spectateur refusée"},
 	{"to GAMESTATE_EXIT for reason ", ""}, // reason taken from the line
 }
 

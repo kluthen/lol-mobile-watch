@@ -4,7 +4,7 @@ Lance le spectateur LoL via le client League local (LCU) et diffuse la partie av
 (WHIP) vers MediaMTX. Interface web + API locales sur `http://127.0.0.1:8765`.
 
 ```
-API / UI locale ──▶ agent ──▶ LCU  (lockfile → POST /lol-gameflow/v1/watch/launch)
+API / UI locale ──▶ agent ──▶ LCU  (lockfile → POST /lol-spectator/v1/spectate/launch, amis seulement)
                          └──▶ OBS  (obs-websocket v5 : WHIP, scène, start/stop)  ──WHIP──▶ MediaMTX
 ```
 
@@ -27,7 +27,6 @@ ou `-config <fichier>`.
 | `api_token` | vide | jeton `Authorization: Bearer` exigé pour les requêtes non-loopback (sans jeton : loopback uniquement) |
 | `agent_id` | nom du PC | identité, et chemin MediaMTX par défaut |
 | `lol_dir` | auto | dossier League (contient `lockfile`) ; auto via `RiotClientInstalls.json` |
-| `spectator_host` | `spectator.{platform}.lol.pvp.net:8080` | serveur spectateur |
 | `obs_ws_url` / `obs_password` | `ws://127.0.0.1:4455` / vide | obs-websocket |
 | `obs_scene` | `Spectateur` | scène sélectionnée avant le stream (vide = inchangée) |
 | `mediamtx_url` / `mediamtx_bearer` | `http://100.126.172.117:8889` / vide | cible WHIP `<url>/<path>/whip` (VPS : **via Tailscale uniquement**) ; jeton `agent:<mot de passe>` (sur le VPS : `MTX_AUTHINTERNALUSERS_0_PASS` dans `~/lol-mobile-watch/.env`) |
@@ -140,6 +139,16 @@ bin/lmw-agent -config /tmp/lmw.json
   `follow_error`.
 - Même essai : jeu tué volontairement → l'agent a coupé le stream et passé la session en
   erreur en 3 s, l'API a envoyé `stop`, agent de nouveau prêt.
+
+## Amis seulement (2026-12-14, patch 16.24)
+
+- Le jeu refuse désormais la clé de spectator-v5 : `grid spectating requires -SpectatorKey and
+  -TargetPuuid`. La clé n'est donnée que dans la présence des amis (`/lol-chat/v1/friends`,
+  `lol.spectatorKey`, avec `lol.gameId`).
+- L'agent cherche un ami de son compte dans la partie demandée et lance
+  `POST /lol-spectator/v1/spectate/launch` avec `puuid` et `spectatorKey`. Sans ami dans la
+  partie, la session passe en erreur. **Chaque compte de PC agent doit être ami avec les joueurs
+  regardés.**
 
 ## À vérifier sur une vraie machine
 

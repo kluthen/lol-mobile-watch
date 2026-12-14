@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -117,24 +118,42 @@ func (c *Client) Phase(ctx context.Context) (string, error) {
 	return phase, nil
 }
 
-type LaunchArgs struct {
-	SpectatorHost string // e.g. spectator.euw1.lol.pvp.net:8080
-	EncryptionKey string
-	GameID        int64
-	Platform      string // e.g. EUW1
+// ErrNoFriend means no friend of this PC's account can be spectated in the game: the game only
+// opens with a friend's spectator key.
+var ErrNoFriend = errors.New("aucun ami du compte League de ce PC dans cette partie")
+
+type friend struct {
+	PUUID string `json:"puuid"`
+	LoL   struct {
+		GameID        string `json:"gameId"`
+		GameQueueType string `json:"gameQueueType"`
+		SpectatorKey  string `json:"spectatorKey"`
+	} `json:"lol"`
 }
 
-// SpectatorArgs builds the argument list expected by /lol-gameflow/v1/watch/launch.
-func SpectatorArgs(a LaunchArgs) []string {
-	return []string{
-		fmt.Sprintf("spectator %s %s %d %s", a.SpectatorHost, a.EncryptionKey, a.GameID, strings.ToUpper(a.Platform)),
-		"-UseRads",
-		"-GameBaseDir=..",
+// Launch starts the game in spectator mode through a friend who is playing it.
+func (c *Client) Launch(ctx context.Context, gameID int64) error {
+	b, err := c.do(ctx, http.MethodGet, "/lol-chat/v1/friends", nil)
+	if err != nil {
+		return err
 	}
-}
-
-// Launch asks the client to start the game in spectator mode.
-func (c *Client) Launch(ctx context.Context, a LaunchArgs) error {
-	_, err := c.do(ctx, http.MethodPost, "/lol-gameflow/v1/watch/launch", SpectatorArgs(a))
-	return err
+	var friends []friend
+	if err := json.Unmarshal(b, &friends); err != nil {
+		return fmt.Errorf("liste d'amis illisible: %w", err)
+	}
+	id := strconv.FormatInt(gameID, 10)
+	for _, f := range friends {
+		if f.LoL.GameID != id || f.LoL.SpectatorKey == "" {
+			continue
+		}
+		_, err := c.do(ctx, http.MethodPost, "/lol-spectator/v1/spectate/launch", map[string]string{
+			"puuid":                f.PUUID,
+			"spectatorKey":         f.LoL.SpectatorKey,
+			"gameQueueType":        f.LoL.GameQueueType,
+			"allowObserveMode":     "ALL",
+			"dropInSpectateGameId": "",
+		})
+		return err
+	}
+	return ErrNoFriend
 }

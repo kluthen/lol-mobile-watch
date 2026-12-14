@@ -13,16 +13,16 @@ import (
 
 type fakeLoL struct {
 	err      error
-	launched *lcu.LaunchArgs
+	launched int64
 	failNext error
 }
 
 func (f *fakeLoL) Phase(context.Context) (string, error) { return "None", f.err }
-func (f *fakeLoL) Launch(_ context.Context, a lcu.LaunchArgs) error {
+func (f *fakeLoL) Launch(_ context.Context, gameID int64) error {
 	if f.failNext != nil {
 		return f.failNext
 	}
-	f.launched = &a
+	f.launched = gameID
 	return nil
 }
 
@@ -49,8 +49,7 @@ func (f *fakeOBS) WaitStreaming(_ context.Context, want bool) error {
 func newAgent(l *fakeLoL, o *fakeOBS, enabled bool) (*Agent, *int) {
 	kills := 0
 	a := New(l, o, enabled, Options{
-		SpectatorHost: "spectator.{platform}.lol.pvp.net:8080",
-		MediaMTXURL:   "http://mtx:8889/", DefaultPath: "bureau",
+		MediaMTXURL: "http://mtx:8889/", DefaultPath: "bureau",
 		KillGame: func() error { kills++; return nil },
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	return a, &kills
@@ -70,8 +69,8 @@ func TestWatchAndStop(t *testing.T) {
 	if s.State != "streaming" || s.WHEPURL != "http://mtx:8889/bureau/whep" || o.server != "http://mtx:8889/bureau/whip" {
 		t.Fatalf("session %+v server %q", s, o.server)
 	}
-	if l.launched.SpectatorHost != "spectator.euw1.lol.pvp.net:8080" || l.launched.GameID != 123 {
-		t.Fatalf("launched %+v", l.launched)
+	if l.launched != 123 {
+		t.Fatalf("launched %d", l.launched)
 	}
 	if a.Status().Ready {
 		t.Fatal("should not be ready during a session")

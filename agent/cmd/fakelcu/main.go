@@ -29,7 +29,8 @@ import (
 
 func main() {
 	dir := flag.String("dir", "fakelol", "dossier où écrire le lockfile")
-	failLaunch := flag.Bool("fail-launch", false, "répondre 500 à watch/launch")
+	failLaunch := flag.Bool("fail-launch", false, "répondre 500 au lancement du spectateur")
+	gameID := flag.Int64("game", 1, "partie que joue le faux ami")
 	flag.Parse()
 
 	pw := make([]byte, 12)
@@ -51,13 +52,17 @@ func main() {
 		defer mu.Unlock()
 		_ = json.NewEncoder(w).Encode(phase)
 	})
-	mux.HandleFunc("POST /lol-gameflow/v1/watch/launch", func(w http.ResponseWriter, r *http.Request) {
-		var args []string
+	mux.HandleFunc("GET /lol-chat/v1/friends", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]any{map[string]any{"puuid": "faux-ami", "lol": map[string]string{
+			"gameId": fmt.Sprint(*gameID), "gameQueueType": "ARAM_UNRANKED_5x5", "spectatorKey": "fausse-cle"}}})
+	})
+	mux.HandleFunc("POST /lol-spectator/v1/spectate/launch", func(w http.ResponseWriter, r *http.Request) {
+		var args map[string]string
 		if err := json.NewDecoder(r.Body).Decode(&args); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		log.Printf("watch/launch %q", args)
+		log.Printf("spectate/launch %q", args)
 		if *failLaunch {
 			http.Error(w, `{"message":"fake failure"}`, http.StatusInternalServerError)
 			return

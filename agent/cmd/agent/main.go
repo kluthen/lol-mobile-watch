@@ -71,7 +71,6 @@ func run(cfgPath string, log *slog.Logger) error {
 	}
 
 	a := agent.New(lol, o, state.Enabled, agent.Options{
-		SpectatorHost:     cfg.SpectatorHost,
 		MediaMTXURL:       cfg.MediaMTXURL,
 		MediaMTXPublicURL: cfg.MediaMTXPublicURL,
 		MediaMTXBearer:    cfg.MediaMTXBearer,

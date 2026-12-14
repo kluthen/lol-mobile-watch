@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kluthen/lol-mobile-watch/agent/internal/lcu"
 	"github.com/kluthen/lol-mobile-watch/agent/internal/obs"
 	"github.com/kluthen/lol-mobile-watch/agent/internal/replay"
 )
@@ -25,7 +24,7 @@ type Camera interface {
 // LoL is the local League client (real: lcu.Client).
 type LoL interface {
 	Phase(ctx context.Context) (string, error)
-	Launch(ctx context.Context, a lcu.LaunchArgs) error
+	Launch(ctx context.Context, gameID int64) error
 }
 
 // OBS is the local OBS (real: obs.Client).
@@ -39,7 +38,6 @@ type OBS interface {
 }
 
 type Options struct {
-	SpectatorHost     string // with {platform}
 	MediaMTXURL       string // publish (WHIP)
 	MediaMTXPublicURL string // read (WHEP), shown to users; empty = MediaMTXURL
 	MediaMTXBearer    string
@@ -382,10 +380,7 @@ func (a *Agent) Watch(ctx context.Context, r WatchRequest) (*Session, error) {
 			a.log.Warn("préparation du lancement (Replay API)", "err", err)
 		}
 	}
-	host := strings.ReplaceAll(a.opts.SpectatorHost, "{platform}", strings.ToLower(r.Platform))
-	if err := a.lol.Launch(ctx, lcu.LaunchArgs{
-		SpectatorHost: host, EncryptionKey: r.EncryptionKey, GameID: r.GameID, Platform: r.Platform,
-	}); err != nil {
+	if err := a.lol.Launch(ctx, r.GameID); err != nil {
 		return fail("lancement du spectateur", err)
 	}
 	if err := a.obs.StartStream(ctx); err != nil {
