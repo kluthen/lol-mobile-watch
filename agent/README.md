@@ -150,6 +150,11 @@ bin/lmw-agent -config /tmp/lmw.json
   partie, la session passe en erreur. **Chaque compte de PC agent doit être ami avec les joueurs
   regardés.**
 
+- Fermer le jeu spectateur laisse le client en phase `Reconnect` (`Already in gameflow` au
+  lancement suivant). Aucune commande de sortie trouvée : l'agent redémarre alors le client
+  (`/process-control/v1/process/quit`, puis le Riot Client le relance, ~20 s), seulement après
+  un spectateur qu'il a lui-même lancé.
+
 ## À vérifier sur une vraie machine
 
 - Comportement d'OBS quand le stream démarre avant que la fenêtre du jeu existe.

@@ -25,6 +25,7 @@ type Camera interface {
 type LoL interface {
 	Phase(ctx context.Context) (string, error)
 	Launch(ctx context.Context, gameID int64) error
+	Restart(ctx context.Context) error
 }
 
 // OBS is the local OBS (real: obs.Client).
@@ -166,8 +167,11 @@ type Agent struct {
 	obsSt   OBSStatus
 	session *Session
 	checked time.Time
-	opMu    sync.Mutex // serializes Watch/Stop
-	camMu   sync.Mutex // serializes camera changes
+	// The agent launched a spectator game and the client has not been seen idle since. Only
+	// then may it be restarted: "Reconnect" otherwise means the owner's own game.
+	spectated bool
+	opMu      sync.Mutex // serializes Watch/Stop
+	camMu     sync.Mutex // serializes camera changes
 }
 
 func New(lol LoL, o OBS, enabled bool, opts Options, log *slog.Logger) *Agent {
@@ -193,6 +197,7 @@ func (a *Agent) Run(ctx context.Context) {
 	for {
 		a.Refresh(ctx)
 		a.applyFollow(ctx)
+		a.recoverClient(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -282,6 +287,32 @@ func (a *Agent) abort(ctx context.Context, s *Session, reason string) {
 	}
 }
 
+// recoverClient restarts the League client when a spectator game the agent closed left it in
+// "Reconnect", where it refuses any other game.
+func (a *Agent) recoverClient(ctx context.Context) {
+	if !a.opMu.TryLock() {
+		return
+	}
+	defer a.opMu.Unlock()
+
+	a.mu.Lock()
+	idle := a.session == nil || a.session.State == "error"
+	if idle && a.lolSt.Phase == "None" {
+		a.spectated = false
+	}
+	stuck := idle && a.spectated && a.lolSt.Phase == "Reconnect"
+	a.mu.Unlock()
+	if !stuck {
+		return
+	}
+	a.log.Info("client League bloqué après le spectateur: redémarrage")
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+	if err := a.lol.Restart(ctx); err != nil {
+		a.log.Warn("redémarrage du client League", "err", err)
+	}
+}
+
 func (a *Agent) Status() Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -290,7 +321,7 @@ func (a *Agent) Status() Status {
 		s := *a.session
 		st.Session = &s
 	}
-	st.Ready = st.Enabled && st.LoL.Available && st.OBS.Available && st.Session == nil
+	st.Ready = st.Enabled && st.LoL.Available && st.LoL.Phase != "Reconnect" && st.OBS.Available && st.Session == nil
 	return st
 }
 
@@ -383,6 +414,9 @@ func (a *Agent) Watch(ctx context.Context, r WatchRequest) (*Session, error) {
 	if err := a.lol.Launch(ctx, r.GameID); err != nil {
 		return fail("lancement du spectateur", err)
 	}
+	a.mu.Lock()
+	a.spectated = true
+	a.mu.Unlock()
 	if err := a.obs.StartStream(ctx); err != nil {
 		return fail("démarrage du stream", err)
 	}

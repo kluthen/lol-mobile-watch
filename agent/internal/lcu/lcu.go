@@ -37,8 +37,9 @@ func ParseLockfile(b []byte) (Lockfile, error) {
 }
 
 type Client struct {
-	Dir  string // League install dir (contains "lockfile")
-	HTTP *http.Client
+	Dir          string // League install dir (contains "lockfile")
+	RiotLockfile string // lockfile of the Riot Client, which starts the League client
+	HTTP         *http.Client
 }
 
 func New(dir string) *Client {
@@ -46,7 +47,8 @@ func New(dir string) *Client {
 		dir = DetectDir()
 	}
 	return &Client{
-		Dir: dir,
+		Dir:          dir,
+		RiotLockfile: filepath.Join(os.Getenv("LOCALAPPDATA"), "Riot Games", "Riot Client", "Config", "lockfile"),
 		HTTP: &http.Client{
 			Timeout: 10 * time.Second,
 			// The LCU serves a Riot self-signed cert on 127.0.0.1 (curl -k).
@@ -75,6 +77,11 @@ func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte,
 	if err != nil {
 		return nil, err
 	}
+	return c.send(ctx, lf, method, path, body)
+}
+
+// send calls the local API described by lf (League client or Riot Client).
+func (c *Client) send(ctx context.Context, lf Lockfile, method, path string, body any) ([]byte, error) {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -116,6 +123,40 @@ func (c *Client) Phase(ctx context.Context) (string, error) {
 		return strings.Trim(string(b), "\" \n"), nil
 	}
 	return phase, nil
+}
+
+// Restart closes the League client and has the Riot Client start it again. It is the only way
+// found out of the "Reconnect" phase a closed spectator game leaves the client in.
+func (c *Client) Restart(ctx context.Context) error {
+	b, err := os.ReadFile(c.RiotLockfile)
+	if err != nil {
+		return fmt.Errorf("Riot Client non lancé: %w", err)
+	}
+	riot, err := ParseLockfile(b)
+	if err != nil {
+		return err
+	}
+	if _, err := c.do(ctx, http.MethodPost, "/process-control/v1/process/quit", nil); err != nil {
+		return err
+	}
+	// The League client removes its lockfile once closed.
+	for {
+		if _, err := c.lockfile(); errors.Is(err, ErrNotRunning) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("le client League ne se ferme pas: %w", ctx.Err())
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	select { // the Riot Client needs a moment to notice
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(3 * time.Second):
+	}
+	_, err = c.send(ctx, riot, http.MethodPost, "/product-launcher/v1/products/league_of_legends/patchlines/live", nil)
+	return err
 }
 
 // ErrNoFriend means no friend of this PC's account can be spectated in the game: the game only

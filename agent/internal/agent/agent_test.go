@@ -15,9 +15,17 @@ type fakeLoL struct {
 	err      error
 	launched int64
 	failNext error
+	phase    string // "" means "None"
+	restarts int
 }
 
-func (f *fakeLoL) Phase(context.Context) (string, error) { return "None", f.err }
+func (f *fakeLoL) Phase(context.Context) (string, error) {
+	if f.phase != "" {
+		return f.phase, f.err
+	}
+	return "None", f.err
+}
+func (f *fakeLoL) Restart(context.Context) error { f.restarts++; return nil }
 func (f *fakeLoL) Launch(_ context.Context, gameID int64) error {
 	if f.failNext != nil {
 		return f.failNext
@@ -114,6 +122,38 @@ func TestWatchLaunchFailureLeavesErrorSession(t *testing.T) {
 	l.failNext = nil
 	if _, err := a.Watch(context.Background(), req); err != nil {
 		t.Fatalf("retry: %v", err)
+	}
+}
+
+func TestRestartsClientStuckAfterSpectating(t *testing.T) {
+	l := &fakeLoL{phase: "Reconnect"}
+	a, _ := newAgent(l, &fakeOBS{}, true)
+	ctx := context.Background()
+
+	// Without a spectate of ours, "Reconnect" is the owner's own game: leave it alone.
+	a.Refresh(ctx)
+	a.recoverClient(ctx)
+	if l.restarts != 0 || a.Status().Ready {
+		t.Fatalf("restarts %d, ready %v", l.restarts, a.Status().Ready)
+	}
+
+	l.phase = ""
+	if _, err := a.Watch(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	l.phase = "Reconnect"
+	a.Refresh(ctx)
+	a.recoverClient(ctx)
+	if l.restarts != 0 {
+		t.Fatal("restarted during a session")
+	}
+	if err := a.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	a.Refresh(ctx)
+	a.recoverClient(ctx)
+	if l.restarts != 1 {
+		t.Fatalf("restarts %d", l.restarts)
 	}
 }
 
