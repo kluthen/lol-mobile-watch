@@ -1,5 +1,7 @@
 # lol-mobile-watch on the Scaleway VM — runbook
 
+> **Former target**: this VM has been deleted. Current target: [`k8s/README.md`](../../k8s/README.md).
+
 One VM (DEV1-M, `terraform/lol-scaleway`). cloud-init prepares it at first boot from
 `terraform apply`: Docker, the files of this folder in `/opt/lol` (`compose.yaml` with the
 Caddyfile inline, `mediamtx.yml`), `.env` with the secrets, the public images. Our own images

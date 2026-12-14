@@ -1,5 +1,7 @@
 # lol-mobile-watch on this VPS — up / down / update runbook
 
+> **Retired**: the stack was removed from the VPS. Current target: [`k8s/README.md`](../../k8s/README.md).
+
 Public URL: **https://lol.upsilon-hub.com** (DNS A → `51.210.178.153`, Route 53, owner's account).
 Mobile web app (static, served by the shared Caddy), relay API (`lmw-api`, Go) that calls the
 Riot Games API with the key kept server-side, and MediaMTX (`lmw-mediamtx`) that receives the

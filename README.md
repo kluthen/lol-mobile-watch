@@ -4,25 +4,29 @@ Regarder depuis un mobile une partie de League of Legends en cours : on choisit 
 (Riot ID), un PC Windows du groupe lance le spectateur et diffuse la partie en WebRTC.
 
 ```
- Mobile (Vue)            API relais (à venir)              Agent Windows (PC du groupe)
- ────────────            ────────────────────              ────────────────────────────
+ Mobile (Vue)            API relais                        Agent Windows (PC du groupe)
+ ────────────            ──────────                        ────────────────────────────
  Riot ID ──────────▶  Riot API → partie en cours
  « Regarder » ─────▶  choisit un agent libre ──────────▶  client LoL : lance le spectateur
                                                           OBS : stream WHIP
  lecture WHEP ◀──────────── MediaMTX ◀────────────────────────────┘
 ```
 
+En cible Kubernetes : 3 répliques de l'API (état partagé dans PostgreSQL) et 2 relais
+MediaMTX, chaque session recevant un relais libre ([`k8s/README.md`](k8s/README.md)).
+
 ## Composants
 
 | Dossier | Rôle | État |
 |---|---|---|
 | [`docker-compose.yml`](docker-compose.yml) | Environnement local : MediaMTX + API + app web | fonctionne |
-| [`deploy/vps/`](deploy/vps/) | Production sur le VPS : Caddy partagé, API, MediaMTX | en ligne |
+| [`terraform/infra-kapsule/`](terraform/infra-kapsule/) + [`k8s/`](k8s/) | Cible actuelle : cluster Kapsule, PostgreSQL managé, manifestes, Prometheus et Grafana | essayé sur Kapsule puis détruit ; à redéployer pour une démo |
+| [`terraform/lol-scaleway/`](terraform/lol-scaleway/) + [`deploy/scaleway/`](deploy/scaleway/) | Ancienne cible : une VM Scaleway, Docker Compose | VM supprimée |
+| [`deploy/vps/`](deploy/vps/) | Première cible : VPS partagé | retiré du VPS |
 | [`web/`](web/) | App mobile Vue 3 : recherche Riot ID, partie en cours, lecteur WebRTC (client WHEP minimal) | fonctionne ; « Regarder » demande la partie à l'API, qui la confie à un agent libre, puis lit son flux |
 | [`agent/`](agent/) | Agent Windows en Go : client LoL (LCU) + OBS, UI et API locales ([README](agent/README.md)) | pris en main par l'API relais (`central_url`) ; lancement du spectateur à fiabiliser |
-| [`api/`](api/) | API relais en Go : Riot ID → compte → partie en cours (clé Riot côté serveur, cache) | recherche, relais agents/sessions (en mémoire : une seule réplique) |
+| [`api/`](api/) | API relais en Go : Riot ID → compte → partie en cours (clé Riot côté serveur, cache) | agents et sessions en mémoire, ou dans PostgreSQL (`DATABASE_URL`) pour plusieurs répliques ; choix d'un relais vidéo par session |
 | [`tools/webrtccheck/`](tools/webrtccheck/) | Diagnostic sans OBS : publie un faux flux H264 (WHIP), le relit (WHEP) | `MTX_BEARER=agent:<mdp> go run ./tools/webrtccheck` (publie via Tailscale, lit en public) |
-| Infra | Terraform (Scaleway) puis Kubernetes pour API, front et MediaMTX | à faire |
 
 ## Démarrage local
 
@@ -61,22 +65,14 @@ Ouvrir `http://<ip-pc>:8090` (même Wi-Fi, ou IP Tailscale).
 Options d'URL : `?path=<flux>` (défaut `live`), `?server=http://hote:8889`.
 La vidéo démarre muette (règle d'autoplay mobile) : bouton 🔇 pour le son.
 
-## Déploiement (VPS)
+## Déploiement (Kapsule)
 
-En ligne sur **https://lol.upsilon-hub.com**, derrière le Caddy partagé du VPS : app web, API relais
-et MediaMTX (`/mtx`, flux WebRTC sur le port 8189 UDP/TCP public).
+Rien n'est en ligne en ce moment. Procédure complète (Terraform, images, secrets, monitoring,
+DNS, configuration des agents) : [`k8s/README.md`](k8s/README.md).
 
-```bash
-deploy/vps/deploy.sh register   # une seule fois : réseau, branchement Caddy, .env
-deploy/vps/deploy.sh            # build web + API, envoi, (re)démarrage, reload Caddy, vérifications
-```
-
-Les agents publient **via Tailscale uniquement** vers `http://100.126.172.117:8889/<pc>/whip` avec le
-jeton `agent:<mot de passe>` (dans `~/lol-mobile-watch/.env` sur le VPS) ; la lecture est publique
-(`https://lol.upsilon-hub.com/mtx/<pc>/whep`).
-**Configuration MediaMTX (OBS, jeton, droits, dépannage) : [`docs/mediamtx.md`](docs/mediamtx.md).**
-Runbook (règles du VPS, secrets, rollback) : [`deploy/vps/README_LOL_MOBILE_WATCH.md`](deploy/vps/README_LOL_MOBILE_WATCH.md),
-copié sur le VPS dans `~/lol-mobile-watch/`.
+Le site est servi en HTTP sur `:30080` d'un nœud, Grafana sur `:30030`.
+Fonctionnement de MediaMTX (WHIP/WHEP, jeton, droits, dépannage) :
+[`docs/mediamtx.md`](docs/mediamtx.md).
 
 ## Agent Windows
 
@@ -88,21 +84,19 @@ Sur le PC : client League connecté, OBS ≥ 30 avec le serveur WebSocket activ�
 `Spectateur`, puis l'agent lancé **dans la session utilisateur** (pas via SSH).
 UI et API locales sur `http://127.0.0.1:8765`.
 
-## Feuille de route
+## Reste à faire
 
-1. Valider l'agent sur un vrai PC (lancement du spectateur via LCU, stream OBS).
-2. API relais : Riot ID → PUUID → partie en cours (`spectator-v5`), registre des agents
-   (inscription par jeton, WebSocket sortant), attribution d'un agent libre, URL WHEP au mobile.
-3. App mobile : recherche Riot ID, détail de la partie, écran d'attente puis lecteur.
-4. Infra : Terraform sur Scaleway, Kubernetes (API, front, MediaMTX sur un nœud à IP publique,
-   le Load Balancer Scaleway ne gérant pas l'UDP), HTTPS, TURN, auth MediaMTX déléguée à l'API.
+- HTTPS et nom stable sur Kapsule (les jetons des agents passent en clair).
+- Essai avec deux vrais PC agents et deux parties en parallèle (testé seulement avec de faux agents).
+- TURN, authentification MediaMTX déléguée à l'API, test de charge.
 
 ## Limites connues
 
 - Site et API publics sans authentification ni limite de requêtes (à durcir) : la clé Riot de
   développement peut être épuisée par n'importe qui.
-- MediaMTX du VPS : publication réservée au tailnet + jeton, lecture ouverte. Le MediaMTX local (compose)
-  n'a aucune authentification : réservé au développement.
+- MediaMTX sur Kapsule : publication protégée par le seul jeton, lecture ouverte. Le MediaMTX local
+  (compose) n'a aucune authentification : réservé au développement.
+- Un relais MediaMTX = un flux (`RELAY_CAPACITY`) : au plus une session par relais.
 - Le spectateur Riot a environ 3 min de retard, non réductible.
 - Un PC agent = une partie à la fois ; le compte LoL du PC ne peut pas jouer pendant ce temps.
 - Clé Riot de développement : expire toutes les 24 h, 100 requêtes / 2 min ; `featured-games` lui est refusé (403).

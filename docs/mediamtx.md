@@ -1,5 +1,9 @@
 # MediaMTX — comment nos flux circulent
 
+> **Attention** : ce document décrit le déploiement sur le VPS, **retiré depuis**. Les principes
+> (WHIP, WHEP, média WebRTC, jeton) restent valables ; les adresses, non. Sur Kapsule, il y a
+> plusieurs relais, choisis par l'API à chaque session : [`../k8s/README.md`](../k8s/README.md).
+
 MediaMTX est le serveur vidéo du projet. Il **reçoit** le flux de chaque PC agent (OBS, protocole
 WHIP) et le **redistribue** aux téléphones (protocole WHEP). Tout est en **WebRTC** : pas de
 réencodage, environ 1 s de latence en plus des ~3 min imposées par le spectateur Riot.

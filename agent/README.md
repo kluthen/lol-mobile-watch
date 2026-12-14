@@ -35,6 +35,10 @@ ou `-config <fichier>`.
 | `stream_path` | `agent_id` | chemin MediaMTX |
 | `central_url` / `central_token` | vide | API relais (ex. `https://lol.upsilon-hub.com`) et son jeton d'agents (`AGENT_TOKEN`) : l'agent y envoie son statut toutes les 3 s et y attend ses commandes (`watch`, `stop`) ; vide = API locale seulement |
 
+Quand l'API relais choisit un relais vidéo (déploiement Kubernetes), la commande `watch` porte son
+adresse : l'agent y publie à la place de `mediamtx_url` et `mediamtx_public_url`, avec le même
+`mediamtx_bearer`. Valeurs pour Kapsule : [`../k8s/README.md`](../k8s/README.md).
+
 L'état on/off est mémorisé dans `state.json` à côté de la config (désactivé au premier lancement).
 
 ## API
