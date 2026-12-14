@@ -6,7 +6,7 @@
 // game. Viewers keep a session alive by asking for it; once nobody has for
 // ViewerTimeout, the agent is told to stop.
 //
-// Everything is in memory: one API replica only.
+// The state is in memory (one API replica), or shared by the replicas through Config.Store.
 package relay
 
 import (
@@ -49,6 +49,9 @@ type Config struct {
 	Keep          time.Duration // ended/failed sessions stay readable this long
 	PollWait      time.Duration // long-poll duration
 	LostGrace     time.Duration // an agent may report no session this long after pickup
+	PollEvery     time.Duration // with a Store: how often a long-poll looks for a command
+
+	Store Store // nil: state in memory
 }
 
 func (c *Config) defaults() {
@@ -65,6 +68,7 @@ func (c *Config) defaults() {
 	def(&c.Keep, 10*time.Minute)
 	def(&c.PollWait, 25*time.Second)
 	def(&c.LostGrace, 15*time.Second)
+	def(&c.PollEvery, 500*time.Millisecond)
 }
 
 // AgentStatus is the part of the agent's GET /api/status the relay uses.
@@ -299,15 +303,15 @@ func (h *Hub) sweep(now time.Time) {
 
 // Sweep applies the timeouts; call it periodically.
 func (h *Hub) Sweep() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.sweep(h.Now())
+	_ = h.do(func() { h.sweep(h.Now()) }) // do logs the failure
 }
 
 // Report records an agent's status and follows its session.
-func (h *Hub) Report(agentID string, st AgentStatus) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+func (h *Hub) Report(agentID string, st AgentStatus) error {
+	return h.do(func() { h.report(agentID, st) })
+}
+
+func (h *Hub) report(agentID string, st AgentStatus) {
 	now := h.Now()
 	a := h.agent(agentID)
 	if !h.online(a, now) {
@@ -354,24 +358,40 @@ func (h *Hub) Report(agentID string, st AgentStatus) {
 func (h *Hub) Poll(ctx context.Context, agentID string) (*Command, error) {
 	ctx, cancel := context.WithTimeout(ctx, h.cfg.PollWait)
 	defer cancel()
-	for {
-		h.mu.Lock()
-		now := h.Now()
-		a := h.agent(agentID)
-		a.seen = now
-		if len(a.queue) > 0 {
+	// With a Store, the command may come from another replica: look again regularly.
+	var again <-chan time.Time
+	if h.cfg.Store != nil {
+		t := time.NewTicker(h.cfg.PollEvery)
+		defer t.Stop()
+		again = t.C
+	}
+	for first := true; ; first = false {
+		var cmd *Command
+		var wake chan struct{}
+		err := h.do(func() {
+			now := h.Now()
+			a := h.agent(agentID)
+			// Later looks leave seen alone: nothing to write while nothing happens.
+			if first || h.cfg.Store == nil {
+				a.seen = now
+			}
+			wake = a.wake
+			if len(a.queue) == 0 {
+				return
+			}
 			c := a.queue[0]
 			a.queue = a.queue[1:]
 			if s := h.sessions[c.SessionID]; c.Type == "watch" && s != nil && s.State == Pending {
 				s.State, s.pickedAt = Starting, now
 			}
-			h.mu.Unlock()
-			return &c, nil
+			cmd = &c
+		})
+		if err != nil || cmd != nil {
+			return cmd, err
 		}
-		wake := a.wake
-		h.mu.Unlock()
 		select {
 		case <-wake:
+		case <-again:
 		case <-ctx.Done():
 			return nil, nil
 		}
@@ -383,8 +403,15 @@ func (h *Hub) Watch(r WatchRequest) (Session, error) {
 	if err := r.validate(); err != nil {
 		return Session{}, err
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	var out Session
+	var err error
+	if serr := h.do(func() { out, err = h.watch(r) }); serr != nil {
+		return Session{}, serr
+	}
+	return out, err
+}
+
+func (h *Hub) watch(r WatchRequest) (Session, error) {
 	now := h.Now()
 	h.sweep(now)
 
@@ -432,8 +459,15 @@ func (h *Hub) Follow(id string, t Target) (Session, error) {
 	if err := t.validate(); err != nil {
 		return Session{}, err
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	var out Session
+	var err error
+	if serr := h.do(func() { out, err = h.followSession(id, t) }); serr != nil {
+		return Session{}, serr
+	}
+	return out, err
+}
+
+func (h *Hub) followSession(id string, t Target) (Session, error) {
 	now := h.Now()
 	h.sweep(now)
 	s := h.sessions[id]
@@ -468,8 +502,15 @@ func (h *Hub) follow(s *Session, t Target) {
 
 // Get returns a session and counts the call as a viewer being there.
 func (h *Hub) Get(id string) (Session, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	var out Session
+	var err error
+	if serr := h.do(func() { out, err = h.get(id) }); serr != nil {
+		return Session{}, serr
+	}
+	return out, err
+}
+
+func (h *Hub) get(id string) (Session, error) {
 	now := h.Now()
 	h.sweep(now)
 	s := h.sessions[id]
@@ -488,18 +529,18 @@ type Availability struct {
 	Ready  int `json:"ready"`
 }
 
-func (h *Hub) Available() Availability {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	now := h.Now()
+func (h *Hub) Available() (Availability, error) {
 	var av Availability
-	for _, a := range h.agents {
-		if h.online(a, now) {
-			av.Online++
-			if a.status.Ready && a.session == "" && len(a.queue) == 0 {
-				av.Ready++
+	err := h.do(func() {
+		now := h.Now()
+		for _, a := range h.agents {
+			if h.online(a, now) {
+				av.Online++
+				if a.status.Ready && a.session == "" && len(a.queue) == 0 {
+					av.Ready++
+				}
 			}
 		}
-	}
-	return av
+	})
+	return av, err
 }

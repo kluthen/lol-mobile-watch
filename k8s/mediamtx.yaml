@@ -1,0 +1,133 @@
+# Two relays, one per worker (needs node_count = 2). Each only knows its own streams: OBS and
+# the viewer of a session must use the same one. The API does not pick a relay yet.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mediamtx
+  namespace: lol
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: lol-mediamtx-read-node
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: lol-mediamtx-read-node
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: lol-mediamtx-read-node
+subjects:
+  - {kind: ServiceAccount, name: mediamtx, namespace: lol}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mediamtx
+  namespace: lol
+data:
+  mediamtx.yml: |
+    logLevel: info
+    rtsp: no
+    rtmp: no
+    hls: no
+    srt: no
+    moq: no
+    api: no
+    playback: no
+    metrics: yes
+    webrtc: yes
+    webrtcAddress: :8889
+    webrtcAllowOrigins: ["*"]
+    webrtcLocalUDPAddress: :8189
+    webrtcLocalTCPAddress: :8189
+    webrtcIPsFromInterfaces: no
+    webrtcAdditionalHosts: ["__PUBLIC_IP__"]
+    authMethod: internal
+    authInternalUsers:
+      - user: agent
+        pass: change-me-in-env # overridden by MTX_AUTHINTERNALUSERS_0_PASS
+        ips: []
+        permissions:
+          - action: publish
+      - user: any
+        pass:
+        ips: []
+        permissions:
+          - action: read
+          - action: metrics
+    paths:
+      all_others:
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mediamtx
+  namespace: lol
+spec:
+  replicas: 2
+  strategy: {type: Recreate} # the host ports must be free before the new pod starts
+  selector:
+    matchLabels: {app: mediamtx}
+  template:
+    metadata:
+      labels: {app: mediamtx}
+    spec:
+      serviceAccountName: mediamtx
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels: {app: mediamtx}
+      initContainers:
+        - name: public-ip
+          image: alpine/kubectl:1.36.1
+          env:
+            - name: IP_TYPE # minikube has no ExternalIP: local.sh sets InternalIP
+              value: ExternalIP
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+          command: [sh, -ec]
+          args:
+            - |
+              ip=$(kubectl get node "$NODE_NAME" -o jsonpath='{.status.addresses[?(@.type=="'"$IP_TYPE"'")].address}')
+              ip=${ip%% *}
+              test -n "$ip"
+              sed "s/__PUBLIC_IP__/$ip/" /template/mediamtx.yml > /config/mediamtx.yml
+          volumeMounts:
+            - {name: template, mountPath: /template}
+            - {name: config, mountPath: /config}
+      containers:
+        - name: mediamtx
+          image: bluenviron/mediamtx:1.21.3
+          env:
+            - name: MTX_AUTHINTERNALUSERS_0_PASS
+              valueFrom: {secretKeyRef: {name: mediamtx, key: publish-pass}}
+          ports:
+            - {name: signal, containerPort: 8889, hostPort: 8889, protocol: TCP}
+            - {name: ice, containerPort: 8189, hostPort: 8189, protocol: UDP}
+            - {name: ice-tcp, containerPort: 8189, hostPort: 8189, protocol: TCP}
+            - {name: metrics, containerPort: 9998}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          readinessProbe:
+            tcpSocket: {port: signal}
+          volumeMounts:
+            - {name: config, mountPath: /mediamtx.yml, subPath: mediamtx.yml, readOnly: true}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: template
+          configMap: {name: mediamtx}
+        - name: config
+          emptyDir: {}

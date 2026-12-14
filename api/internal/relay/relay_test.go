@@ -16,9 +16,25 @@ func (c *clock) add(d time.Duration) { c.t = c.t.Add(d) }
 func newHub(t *testing.T) (*Hub, *clock) {
 	t.Helper()
 	c := &clock{t: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)}
-	h := New(Config{PollWait: 50 * time.Millisecond}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	cfg := Config{PollWait: 50 * time.Millisecond, PollEvery: 10 * time.Millisecond}
+	if testStore != nil {
+		cfg.Store = testStore(t)
+	}
+	h := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	h.Now = c.now
 	return h, c
+}
+
+// testStore gives each Hub an empty store; nil: state in memory.
+var testStore func(*testing.T) Store
+
+func avail(t *testing.T, h *Hub) Availability {
+	t.Helper()
+	av, err := h.Available()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return av
 }
 
 var req = WatchRequest{Platform: "EUW1", GameID: 7412345678, EncryptionKey: "abcdEFGH1234+/=="}
@@ -87,7 +103,7 @@ func TestHappyPath(t *testing.T) {
 	if s.State != Pending || s.StreamPath != "euw1-7412345678" {
 		t.Fatalf("session %+v", s)
 	}
-	if av := h.Available(); av.Online != 1 || av.Ready != 0 {
+	if av := avail(t, h); av.Online != 1 || av.Ready != 0 {
 		t.Fatalf("availability %+v", av)
 	}
 
@@ -175,7 +191,7 @@ func TestAgentGone(t *testing.T) {
 	if got := state(t, h, s.ID); got.State != Failed {
 		t.Fatalf("session %+v", got)
 	}
-	if av := h.Available(); av.Online != 0 {
+	if av := avail(t, h); av.Online != 0 {
 		t.Fatalf("availability %+v", av)
 	}
 }

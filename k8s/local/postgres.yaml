@@ -1,0 +1,24 @@
+# Throwaway database for local.sh only; on Kapsule it is the managed one.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres, namespace: lol}
+spec:
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - {name: POSTGRES_PASSWORD, value: local-test}
+          ports: [{containerPort: 5432}]
+          readinessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: lol}
+spec:
+  selector: {app: postgres}
+  ports: [{port: 5432}]

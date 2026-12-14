@@ -49,7 +49,12 @@ func (s *Server) Handler() http.Handler {
 // --- relay: viewers ---
 
 func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.Relay.Available())
+	av, err := s.Relay.Available()
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, av)
 }
 
 func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +68,7 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, relay.ErrInvalid):
 		writeErr(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, relay.ErrNoAgent):
+	case errors.Is(err, relay.ErrNoAgent), errors.Is(err, relay.ErrStore):
 		writeErr(w, http.StatusServiceUnavailable, err.Error())
 	case err != nil:
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -74,11 +79,14 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 	sess, err := s.Relay.Get(r.PathValue("id"))
-	if err != nil {
+	switch {
+	case errors.Is(err, relay.ErrStore):
+		writeErr(w, http.StatusServiceUnavailable, err.Error())
+	case err != nil:
 		writeErr(w, http.StatusNotFound, err.Error())
-		return
+	default:
+		writeJSON(w, http.StatusOK, sess)
 	}
-	writeJSON(w, http.StatusOK, sess)
 }
 
 func (s *Server) follow(w http.ResponseWriter, r *http.Request) {
@@ -95,6 +103,8 @@ func (s *Server) follow(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, relay.ErrEnded):
 		writeErr(w, http.StatusConflict, err.Error())
+	case errors.Is(err, relay.ErrStore):
+		writeErr(w, http.StatusServiceUnavailable, err.Error())
 	case err != nil:
 		writeErr(w, http.StatusInternalServerError, err.Error())
 	default:
@@ -126,7 +136,10 @@ func (s *Server) agentStatus(w http.ResponseWriter, r *http.Request, id string) 
 		writeErr(w, http.StatusBadRequest, "statut illisible")
 		return
 	}
-	s.Relay.Report(id, st)
+	if err := s.Relay.Report(id, st); err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

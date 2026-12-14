@@ -1,7 +1,8 @@
 // Command api is the relay API (for now: Riot lookups for the mobile app).
 //
 // Env: RIOT_API (required), LISTEN (default :8091), AGENT_TOKEN (Windows agents' shared
-// secret; empty: no agent can connect).
+// secret; empty: no agent can connect), DATABASE_URL (PostgreSQL holding the relay state,
+// needed with several replicas; empty: in memory).
 // For local dev, a .env file in the working directory or its parent is loaded
 // (existing environment variables win).
 package main
@@ -46,7 +47,20 @@ func main() {
 	if agentToken == "" {
 		log.Warn("AGENT_TOKEN vide: aucun agent Windows ne peut se connecter")
 	}
-	hub := relay.New(relay.Config{}, log)
+	cfg := relay.Config{}
+	if url := os.Getenv("DATABASE_URL"); url != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		db, err := relay.OpenPostgres(ctx, url)
+		cancel()
+		if err != nil {
+			log.Error("base de données", "err", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+		cfg.Store = db
+		log.Info("état du relais partagé dans PostgreSQL")
+	}
+	hub := relay.New(cfg, log)
 
 	srv := &http.Server{
 		Addr:              listen,
