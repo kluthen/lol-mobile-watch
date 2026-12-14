@@ -1,0 +1,17 @@
+# Outgoing video per relay, in bit/s. A reachable relay without viewers reads 0; an
+# unreachable one has no series.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: debit
+  namespace: lol
+  labels: {release: mon}
+spec:
+  groups:
+    - name: video
+      rules:
+        - record: lol_relay_bps
+          expr: |
+            8 * sum by (namespace,pod) (rate(paths_outbound_bytes{namespace="lol"}[1m]))
+            or on (namespace,pod)
+            (0 * max by (namespace,pod) (up{namespace="lol",pod=~"mediamtx-.*"} == 1))

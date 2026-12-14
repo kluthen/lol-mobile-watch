@@ -1,0 +1,13 @@
+prometheus:
+  url: http://prometheus-operated.obs.svc
+  port: 9090
+rules:
+  default: false
+  custom:
+    - seriesQuery: 'lol_relay_bps{pod!="",namespace!=""}'
+      resources:
+        overrides:
+          namespace: {resource: namespace}
+          pod: {resource: pod}
+      name: {matches: "^lol_relay_bps$", as: "lol_relay_bps"}
+      metricsQuery: 'max(<<.Series>>{<<.LabelMatchers>>}) by (<<.GroupBy>>)'

@@ -29,7 +29,9 @@ func main() {
 	path := flag.String("path", "webrtccheck", "stream path")
 	wait := flag.Duration("wait", 8*time.Second, "how long to read")
 	resolve := flag.String("resolve", "", "host=ip: dial ip for that host (like curl --resolve), e.g. lol.upsilon-hub.com=51.210.178.153")
+	kbps := flag.Int("kbps", 0, "pad the published video to about this bitrate (load test; 0: tiny dummy stream)")
 	flag.Parse()
+	extraNALs = *kbps * 1000 / 8 / 30 / 1100
 	if host, ip, ok := strings.Cut(*resolve, "="); ok {
 		d := &net.Dialer{Timeout: 10 * time.Second}
 		http.DefaultTransport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -46,6 +48,9 @@ func main() {
 	}
 	fmt.Println("OK")
 }
+
+// extraNALs is the number of 1100-byte packets added to each frame (-kbps).
+var extraNALs int
 
 func negotiate(ctx context.Context, pc *webrtc.PeerConnection, endpoint, bearer string) (string, error) {
 	offer, err := pc.CreateOffer(nil)
@@ -156,10 +161,14 @@ func run(pubBase, base, path, bearer string, wait time.Duration) error {
 				return
 			case <-tick.C:
 			}
-			for i, n := range nals {
+			frame := nals
+			for range extraNALs {
+				frame = append(frame, append([]byte{0x65, 0x08}, make([]byte, 1098)...))
+			}
+			for i, n := range frame {
 				seq++
 				_ = track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 96, SequenceNumber: seq,
-					Timestamp: ts, Marker: i == len(nals)-1}, Payload: n})
+					Timestamp: ts, Marker: i == len(frame)-1}, Payload: n})
 			}
 			ts += 3000
 		}

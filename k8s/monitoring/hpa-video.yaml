@@ -1,0 +1,19 @@
+# One more relay when the average outgoing bitrate passes 4 Mbit/s. It only takes the
+# sessions opened afterwards, and needs a free worker (one relay per node). Never scales down:
+# that would cut live streams. Floor of 2 (the slides use 1).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: mediamtx
+  namespace: lol
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: mediamtx}
+  minReplicas: 2
+  maxReplicas: 3
+  metrics:
+    - type: Pods
+      pods:
+        metric: {name: lol_relay_bps}
+        target: {type: AverageValue, averageValue: "4M"}
+  behavior:
+    scaleDown: {selectPolicy: Disabled}

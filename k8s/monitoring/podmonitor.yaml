@@ -1,0 +1,11 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: mediamtx
+  namespace: lol
+  labels: {release: mon}
+spec:
+  selector:
+    matchLabels: {app: mediamtx}
+  podMetricsEndpoints:
+    - {port: metrics, path: /metrics, interval: 15s}

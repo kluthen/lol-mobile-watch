@@ -1,0 +1,104 @@
+# Loaded by Grafana's sidecar (label grafana_dashboard).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboard-lol
+  namespace: lol
+  labels: {grafana_dashboard: "1"}
+data:
+  lol-watch.json: |
+    {
+     "uid": "lol-watch",
+     "title": "LoL Watch",
+     "time": {
+      "from": "now-10m",
+      "to": "now"
+     },
+     "refresh": "10s",
+     "panels": [
+      {
+       "id": 1,
+       "type": "timeseries",
+       "title": "CPU API par pod (millicœurs)",
+       "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 8
+       },
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "fieldConfig": {
+        "defaults": {
+         "unit": "none"
+        },
+        "overrides": []
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "1000 * sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"lol\",container=\"api\"}[2m]))",
+         "legendFormat": "{{pod}}"
+        }
+       ]
+      },
+      {
+       "id": 2,
+       "type": "timeseries",
+       "title": "Débit vidéo sortant par relais",
+       "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 24,
+        "h": 8
+       },
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "fieldConfig": {
+        "defaults": {
+         "unit": "bps"
+        },
+        "overrides": []
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "lol_relay_bps{namespace=\"lol\"}",
+         "legendFormat": "{{pod}}"
+        }
+       ]
+      },
+      {
+       "id": 3,
+       "type": "timeseries",
+       "title": "Pods disponibles",
+       "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 8
+       },
+       "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+       },
+       "fieldConfig": {
+        "defaults": {
+         "unit": "none"
+        },
+        "overrides": []
+       },
+       "targets": [
+        {
+         "refId": "A",
+         "expr": "kube_deployment_status_replicas_available{namespace=\"lol\",deployment=~\"api|mediamtx\"}",
+         "legendFormat": "{{deployment}}"
+        }
+       ]
+      }
+     ]
+    }
