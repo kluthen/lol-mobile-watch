@@ -32,6 +32,7 @@ type LoL interface {
 type OBS interface {
 	Status(ctx context.Context) (obs.Status, error)
 	ConfigureWHIP(ctx context.Context, server, bearer string) error
+	EnsureScene(ctx context.Context, name string) error
 	SetScene(ctx context.Context, name string) error
 	StartStream(ctx context.Context) error
 	StopStream(ctx context.Context) error
@@ -402,6 +403,11 @@ func (a *Agent) Watch(ctx context.Context, r WatchRequest) (*Session, error) {
 		return fail("configuration WHIP d'OBS", err)
 	}
 	if a.opts.OBSScene != "" {
+		// A scene that cannot be built (no game capture outside Windows…) may still exist as
+		// set up by hand: only SetScene decides.
+		if err := a.obs.EnsureScene(ctx, a.opts.OBSScene); err != nil {
+			a.log.Warn("construction de la scène OBS", "scene", a.opts.OBSScene, "err", err)
+		}
 		if err := a.obs.SetScene(ctx, a.opts.OBSScene); err != nil {
 			return fail("scène OBS", err)
 		}

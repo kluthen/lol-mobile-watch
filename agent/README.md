@@ -28,7 +28,7 @@ ou `-config <fichier>`.
 | `agent_id` | nom du PC | identité, et chemin MediaMTX par défaut |
 | `lol_dir` | auto | dossier League (contient `lockfile`) ; auto via `RiotClientInstalls.json` |
 | `obs_ws_url` / `obs_password` | `ws://127.0.0.1:4455` / vide | obs-websocket |
-| `obs_scene` | `Spectateur` | scène sélectionnée avant le stream (vide = inchangée) |
+| `obs_scene` | `Spectateur` | scène construite puis sélectionnée avant chaque stream (vide = scène inchangée, rien construit) |
 | `mediamtx_url` / `mediamtx_bearer` | `http://100.126.172.117:8889` / vide | cible WHIP `<url>/<path>/whip` (VPS : **via Tailscale uniquement**) ; jeton `agent:<mot de passe>` (sur le VPS : `MTX_AUTHINTERNALUSERS_0_PASS` dans `~/lol-mobile-watch/.env`) |
 | `mediamtx_public_url` | `https://lol.upsilon-hub.com/mtx` | URL de lecture affichée (`<url>/<path>/whep`) ; vide = `mediamtx_url` |
 | `stream_path` | `agent_id` | chemin MediaMTX |
@@ -39,6 +39,26 @@ adresse : l'agent y publie à la place de `mediamtx_url` et `mediamtx_public_url
 `mediamtx_bearer`. Valeurs pour Kapsule : [`../k8s/README.md`](../k8s/README.md).
 
 L'état on/off est mémorisé dans `state.json` à côté de la config (désactivé au premier lancement).
+
+## Scène OBS construite par l'agent
+
+Avant chaque stream (et avec `lmw-agent -setup-obs`, qui s'arrête ensuite), l'agent complète la
+scène `obs_scene` par obs-websocket, sans rien recréer de ce qui existe :
+
+- la scène, si elle manque ;
+- l'entrée `lmw-jeu` : capture de jeu limitée à la fenêtre de League
+  (`League of Legends (TM) Client:RiotWindowClass:League of Legends.exe`, reconnue par
+  l'exécutable), ajustée à la taille de la toile ; ses réglages sont réimposés à chaque fois ;
+- les autres captures d'écran, de fenêtre ou de jeu de cette scène sont masquées (pas
+  supprimées) : un autre jeu au premier plan ne part plus dans le flux. Les autres sources
+  (images, textes) restent telles quelles.
+
+Le son reste celui de l'audio du bureau d'OBS. Si la construction échoue (OBS sous Linux, sans
+capture de jeu), l'agent l'écrit dans le journal et utilise la scène telle qu'elle est.
+
+Vérifié le 2026-12-15 sur OBS 33.0.1 (obs-websocket 5.7.6) : la scène faite à la main reçoit
+`lmw-jeu`, l'ancienne « Capture de jeu » plein écran est masquée, une deuxième exécution ne
+change rien.
 
 ## API
 
@@ -157,4 +177,6 @@ bin/lmw-agent -config /tmp/lmw.json
 
 ## À vérifier sur une vraie machine
 
-- Comportement d'OBS quand le stream démarre avant que la fenêtre du jeu existe.
+- Comportement d'OBS quand le stream démarre avant que la fenêtre du jeu existe (avec `lmw-jeu`,
+  l'image doit être noire jusqu'à ce que la fenêtre de League apparaisse, puis la capture
+  s'accroche : pas encore vu pendant une vraie partie regardée).

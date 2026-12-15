@@ -45,6 +45,7 @@ func (f *fakeOBS) Status(context.Context) (obs.Status, error) {
 }
 func (f *fakeOBS) ConfigureWHIP(_ context.Context, s, _ string) error { f.server = s; return nil }
 func (f *fakeOBS) SetScene(context.Context, string) error             { return nil }
+func (f *fakeOBS) EnsureScene(context.Context, string) error          { return nil }
 func (f *fakeOBS) StartStream(context.Context) error                  { f.streaming = true; return nil }
 func (f *fakeOBS) StopStream(context.Context) error                   { f.streaming = false; return nil }
 func (f *fakeOBS) WaitStreaming(_ context.Context, want bool) error {

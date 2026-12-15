@@ -21,6 +21,7 @@ type fakeOBS struct {
 	active   bool
 	settings map[string]any
 	scene    string
+	world    *sceneWorld // scene requests, when set
 }
 
 func (f *fakeOBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -79,10 +80,15 @@ func (f *fakeOBS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			ok = false
 		}
+		code := map[bool]int{true: 100, false: 204}[ok]
+		if !ok && f.world != nil {
+			data, code = f.world.handle(req.RequestType, req.RequestData)
+			ok = code == 100
+		}
 		f.mu.Unlock()
 		resp := map[string]any{
 			"requestType": req.RequestType, "requestId": req.RequestID,
-			"requestStatus": map[string]any{"result": ok, "code": map[bool]int{true: 100, false: 204}[ok]},
+			"requestStatus": map[string]any{"result": ok, "code": code},
 			"responseData":  data,
 		}
 		_ = wsjson.Write(ctx, c, message{Op: opRequestResponse, D: mustJSON(resp)})

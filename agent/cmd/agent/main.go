@@ -32,16 +32,44 @@ var version = "dev"
 func main() {
 	cfgPath := flag.String("config", config.DefaultPath(), "fichier de configuration (créé avec les valeurs par défaut s'il manque)")
 	showVersion := flag.Bool("version", false, "affiche la version")
+	setupOBS := flag.Bool("setup-obs", false, "construit la scène OBS (obs_scene) puis quitte")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version)
 		return
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if *setupOBS {
+		if err := setupScene(*cfgPath); err != nil {
+			log.Error("scène OBS", "err", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(*cfgPath, log); err != nil {
 		log.Error("arrêt", "err", err)
 		os.Exit(1)
 	}
+}
+
+// setupScene builds the agent's OBS scene (what each watch also does), to check OBS at install.
+func setupScene(cfgPath string) error {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+	if cfg.OBSScene == "" {
+		return errors.New("obs_scene est vide")
+	}
+	o := obs.New(cfg.OBSURL, cfg.OBSPassword)
+	defer o.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := o.EnsureScene(ctx, cfg.OBSScene); err != nil {
+		return err
+	}
+	fmt.Printf("scène %q prête (capture %q)\n", cfg.OBSScene, obs.GameInput)
+	return nil
 }
 
 func run(cfgPath string, log *slog.Logger) error {

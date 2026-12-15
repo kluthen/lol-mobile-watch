@@ -157,7 +157,7 @@ func (c *Client) Request(ctx context.Context, reqType string, data any, out any)
 			continue
 		}
 		if !r.RequestStatus.Result {
-			return fmt.Errorf("OBS %s: code %d %s", reqType, r.RequestStatus.Code, r.RequestStatus.Comment)
+			return &RequestError{Type: reqType, Code: r.RequestStatus.Code, Comment: r.RequestStatus.Comment}
 		}
 		if out != nil && len(r.ResponseData) > 0 {
 			return json.Unmarshal(r.ResponseData, out)
